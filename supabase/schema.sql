@@ -60,6 +60,9 @@ CREATE POLICY "Users can view own profile"
   ON public.profiles FOR SELECT
   USING (auth.uid() = id);
 
+-- !!! ÎNLOCUIT de supabase/audit_SB01_profiles_scriere.sql (2 dec. 2026, auditul tehnic):
+-- !!! NU rula secțiunea de mai jos — redă clientului INSERT/UPDATE pe toate coloanele din profiles
+-- !!! (is_admin, abonamentul, Stripe). Triggerul de gardă ar bloca oricum câmpurile protejate.
 CREATE POLICY "Users can update own profile"
   ON public.profiles FOR UPDATE
   USING (auth.uid() = id);

@@ -66,6 +66,9 @@ CREATE POLICY "discussions_service_role"
 -- ============================================================
 -- 3. profiles
 -- ============================================================
+-- !!! ÎNLOCUIT de supabase/audit_SB01_profiles_scriere.sql (2 dec. 2026, auditul tehnic):
+-- !!! NU rula secțiunea de mai jos — redă clientului INSERT/UPDATE pe toate coloanele din profiles
+-- !!! (is_admin, abonamentul, Stripe). Triggerul de gardă ar bloca oricum câmpurile protejate.
 GRANT SELECT
   ON public.profiles TO anon;
 GRANT SELECT, INSERT, UPDATE, DELETE
