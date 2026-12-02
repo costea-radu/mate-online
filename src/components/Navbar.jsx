@@ -147,7 +147,7 @@ function SearchModal({ onClose }) {
       ] = await Promise.all([
         supabase.from('content').select('*').ilike('title', `%${query}%`).limit(10),
         supabase.from('content').select('*').ilike('file_url', `%${query}%`).limit(10),
-        supabase.from('discussions').select('id, body, category_key, created_at, user_id')
+        supabase.from('discussions').select('id, body, category_key, created_at, user_id, author_name')
           .ilike('body', `%${query}%`).is('parent_id', null).limit(5),
         supabase.from('rezolvari').select('id, title, description, category, type, is_free')
           .ilike('title', `%${query}%`).limit(5),
@@ -158,14 +158,11 @@ function SearchModal({ onClose }) {
           .eq('status', 'published').ilike('title', `%${query}%`).limit(5),
       ]);
       if (anulat) return;
-      // autorii discuțiilor găsite (numele nu vine odată cu postarea)
-      let autori = [];
-      const idAutori = [...new Set((byDisc || []).map(d => d.user_id).filter(Boolean))];
-      if (idAutori.length) {
-        const { data } = await supabase.from('profiles').select('id, full_name').in('id', idAutori);
-        autori = data || [];
-        if (anulat) return;
-      }
+      // autorii discuțiilor găsite: numele salvat în postare (author_name), fără citirea
+      // tabelei profiles, care nu mai e citibilă de alții (auditul tehnic, SB-03)
+      const autori = (byDisc || [])
+        .filter(d => d.user_id && d.author_name)
+        .map(d => ({ id: d.user_id, full_name: d.author_name }));
 
       const combined = [...(byTitle || [])];
       const ids = new Set(combined.map(i => i.id));

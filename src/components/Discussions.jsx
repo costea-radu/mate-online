@@ -41,6 +41,20 @@ function Avatar({ name, avatarUrl, size = 36 }) {
   );
 }
 
+// Numele și poza autorilor din forum: doar pentru utilizatorii care au postat, fără e-mail
+// (funcția forum_authors — supabase/audit_SB03a_forum_authors.sql). Tabela profiles nu mai e
+// citibilă de alții (auditul tehnic, SB-03). Dacă funcția nu răspunde, rămân numele salvate
+// în postări (author_name) și inițialele.
+async function autoriForum(posts) {
+  const list = posts || [];
+  const ids = [...new Set(list.map(p => p.user_id).filter(Boolean))].slice(0, 200);
+  if (!ids.length) return list;
+  const { data, error } = await supabase.rpc('forum_authors', { ids });
+  if (error || !data) return list;
+  const map = Object.fromEntries(data.map(a => [a.id, a]));
+  return list.map(p => ({ ...p, profile: map[p.user_id] || null }));
+}
+
 async function uploadFile(file, userId) {
   const path = `${userId}/${Date.now()}_${file.name}`;
   const { error } = await supabase.storage.from('discussions').upload(path, file);
@@ -280,18 +294,11 @@ function PostCard({ post, onRefresh, depth = 0 }) {
   }, [post.id]);
 
   async function loadReplies() {
-    let { data, error } = await supabase
-      .from('discussions')
-      .select('*, profile:profiles(full_name, email, avatar_url)')
+    const { data } = await supabase
+      .from('discussions').select('*')
       .eq('parent_id', post.id)
       .order('created_at', { ascending: true });
-    if (error) {
-      const { data: data2 } = await supabase
-        .from('discussions').select('*')
-        .eq('parent_id', post.id).order('created_at', { ascending: true });
-      data = (data2 || []).map(p => ({ ...p, profile: null }));
-    }
-    setReplies(data || []);
+    setReplies(await autoriForum(data || []));
     setShowReplies(true);
   }
 
@@ -314,7 +321,7 @@ function PostCard({ post, onRefresh, depth = 0 }) {
   // supabase/pastreaza_date_publice.sql) → „Utilizator".
   const name = p?.full_name && p.full_name.trim()
     ? p.full_name
-    : (p?.email?.split('@')[0] || post.author_name || post._authorName || 'Utilizator');
+    : (post.author_name || post._authorName || 'Utilizator');
   const avatarUrl = p?.avatar_url || null;
   const catLabel = CATEGORIES.find(c => c.value === post.category_key)?.label;
 
@@ -418,7 +425,7 @@ export default function Discussions({ fixedCategory }) {
     const from = pageNum * PAGE_SIZE;
     let q = supabase
       .from('discussions')
-      .select('*, profile:profiles(full_name, email, avatar_url)')
+      .select('*')
       .is('parent_id', null)
       .order('created_at', { ascending: false })
       .range(from, from + PAGE_SIZE - 1);
@@ -426,43 +433,8 @@ export default function Discussions({ fixedCategory }) {
     if (filterCat) q = q.eq('category_key', filterCat);
 
     const { data, error } = await q;
-    let posts = data || [];
-
-    if (error) {
-      console.error('Discussions load error:', error);
-      // Retry fără join pe profiles
-      let q2 = supabase
-        .from('discussions').select('*')
-        .is('parent_id', null)
-        .order('created_at', { ascending: false })
-        .range(from, from + PAGE_SIZE - 1);
-      if (filterCat) q2 = q2.eq('category_key', filterCat);
-      const { data: data2 } = await q2;
-      posts = (data2 || []).map(p => ({ ...p, profile: null }));
-    }
-
-    // Dacă profile.full_name e null, încarcă din profiles separat
-    const missingProfileIds = posts
-      .filter(p => !p.profile?.full_name)
-      .map(p => p.user_id)
-      .filter(Boolean);
-
-    if (missingProfileIds.length > 0) {
-      const { data: profiles } = await supabase
-        .from('profiles')
-        .select('id, full_name, avatar_url, email')
-        .in('id', [...new Set(missingProfileIds)]);
-
-      if (profiles) {
-        const profileMap = Object.fromEntries(profiles.map(p => [p.id, p]));
-        posts = posts.map(post => ({
-          ...post,
-          profile: post.profile?.full_name
-            ? post.profile
-            : (profileMap[post.user_id] || post.profile),
-        }));
-      }
-    }
+    if (error) console.error('Discussions load error:', error);
+    const posts = await autoriForum(data || []);
 
     if (pageNum === 0) setPosts(posts);
     else setPosts(prev => [...prev, ...posts]);

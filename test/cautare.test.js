@@ -54,8 +54,10 @@ test('bara de căutare folosește regulile de mai sus', () => {
   assert.match(n, /<button key=\{'art-'\+item\.id\} onClick=\{\(\) => \{ navigate\(tintaRezultat\(item\)\); onClose\(\); \}\}/);
   assert.match(n, /<button key=\{'rez-'\+item\.id\} onClick=\{\(\) => \{ navigate\(tintaRezultat\(item\)\); onClose\(\); \}\}/);
   assert.ok(!/navigate\('\/rezolvari'\); onClose\(\);/.test(n), 'rezolvarea nu mai duce la pagina întreagă');
-  // autorii: ceruți separat, doar numele
-  assert.match(n, /supabase\.from\('profiles'\)\.select\('id, full_name'\)\.in\('id', idAutori\)/);
+  // autorii: numele salvat în postare (author_name); profiles nu se mai citește din browser (SB-03)
+  assert.match(n, /supabase\.from\('discussions'\)\.select\('id, body, category_key, created_at, user_id, author_name'\)/);
+  assert.match(n, /\.map\(d => \(\{ id: d\.user_id, full_name: d\.author_name \}\)\)/);
+  assert.ok(!/from\('profiles'\)/.test(n), 'bara de căutare nu mai citește tabela profiles');
   assert.match(n, /\{eticDiscutie\(item\)\}/);
   assert.ok(!/'Utilizator'/.test(n));
   // răspunsul unei căutări vechi nu-l acoperă pe al celei noi
