@@ -78,6 +78,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE
 
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 
+-- !!! ÎNLOCUIT de supabase/audit_SB03c_profiles_citire.sql (audit, 2 dec. 2026):
+-- !!! profilurile nu mai sunt publice; fiecare își citește doar rândul propriu.
+-- !!! NU rula politica de mai jos: ar face din nou publice profilurile, cu e-mailuri.
 DROP POLICY IF EXISTS "profiles_select_all" ON public.profiles;
 CREATE POLICY "profiles_select_all"
   ON public.profiles FOR SELECT
