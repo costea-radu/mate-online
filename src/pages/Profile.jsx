@@ -496,7 +496,9 @@ export default function Profile() {
       });
 
       if (!response.ok) {
-        throw new Error(`Server error: ${response.status}`);
+        // mesajul serverului (ex. abonament plătit de părinte — audit SB-05) ajunge la utilizator
+        const { error: mesaj } = await response.json().catch(() => ({}));
+        throw Object.assign(new Error(mesaj || `Server error: ${response.status}`), { pentruUtilizator: !!mesaj && response.status < 500 });
       }
 
       const { url, error } = await response.json();
@@ -504,7 +506,7 @@ export default function Profile() {
       if (url) window.location.href = url;
     } catch (err) {
       console.error('Portal error:', err);
-      alert('A apărut o eroare la deschiderea portalului. Încearcă din nou.');
+      alert(err.pentruUtilizator ? err.message : 'A apărut o eroare la deschiderea portalului. Încearcă din nou.');
     }
   }
 

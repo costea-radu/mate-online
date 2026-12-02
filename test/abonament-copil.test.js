@@ -82,7 +82,7 @@ function supabaseFals() {
 // ── Stripe simulat ──
 const sesiuni = [];
 const portaluri = [];
-const abonamente = { sub_maria: { id: 'sub_maria', metadata: { supabase_user_id: COPIL2, platit_de: PARINTE } } };
+const abonamente = { sub_maria: { id: 'sub_maria', customer: 'cus_maria', metadata: { supabase_user_id: COPIL2, platit_de: PARINTE } } };
 const stripePath = require.resolve('stripe');
 require.cache[stripePath] = {
   id: stripePath, filename: stripePath, loaded: true,
@@ -201,11 +201,13 @@ test('portalul de plată al copilului: doar părintele care a plătit abonamentu
   abonamente.sub_maria.metadata.platit_de = PARINTE;
   assert.strictEqual((await cerere(portal, { pentruElev: STRAIN })).status, 403);
   assert.strictEqual(portaluri.length, 1);
-  // fără pentruElev: portalul propriu, ca înainte
+  // fără pentruElev, din contul copilului: abonamentul plătit de părinte nu se
+  // gestionează de aici (audit SB-05 / PAY-08) — mesaj explicit, fără portal
   cine = COPIL2;
   const propriu = await cerere(portal, {});
-  assert.strictEqual(propriu.status, 200);
-  assert.deepStrictEqual(portaluri[1], { customer: 'cus_maria', return_url: 'https://examenmate.com/profil' });
+  assert.strictEqual(propriu.status, 403, JSON.stringify(propriu.body));
+  assert.match(propriu.body.error, /plătit de un părinte/);
+  assert.strictEqual(portaluri.length, 1);
 });
 
 test('elevul își invită părintele: link semnat, valabil 14 zile; părintele se asociază cu contul lui', async () => {
