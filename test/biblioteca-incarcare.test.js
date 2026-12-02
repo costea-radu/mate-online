@@ -608,6 +608,27 @@ test('api/ai-public publish (PDF încărcat): copia publică în public-library/
   assert.match(ins.search_text, /Calculați/);
 });
 
+test('api/ai-public publish: PDF din alt bucket sau din dosarul altcuiva → 400, nimic copiat (audit SB-04)', async () => {
+  const pub = require('../api/ai-public.js');
+  const buf = Buffer.from('%PDF-1.4 test');
+  const files = { 'alt/123.pdf': buf, 'p1/123.pdf': buf, 'public-library/x.pdf': buf };
+  for (const payload of [
+    { pdfPath: 'alt/123.pdf', bucket: 'personal-pdfs' },
+    { pdfPath: 'p1/123.pdf', bucket: 'content-files' },
+    { pdfPath: 'p1/../alt/123.pdf' },
+    { pdfPath: 'public-library/x.pdf' },
+  ]) {
+    const supa = supaStub({ ai_public_library: () => ({ data: [], error: null, count: 3 }) }, { files });
+    await withAi({ admin: () => supa, authUser: async () => 'p1', requireUser: async () => ({ ...PROF, full_name: 'Ana Pop' }) }, async () => {
+      const res = mockRes();
+      await pub({ method: 'POST', body: { action: 'publish', kind: 'pdf', title: 'Fișă', category: 'clasa-5', payload } }, res);
+      assert.strictEqual(res.statusCode, 400, JSON.stringify(payload));
+    });
+    assert.deepStrictEqual(supa.storageLog, [], 'nicio operație în Storage: ' + JSON.stringify(payload));
+    assert.strictEqual(opsOf(supa, 'ai_public_library', 'insert').length, 0, 'niciun rând nou');
+  }
+});
+
 test('fără tabele noi: încărcarea folosește bucketul personal-pdfs și ai_public_library / ai_personal_items existente; PWA fără bibliotecile de conversie', () => {
   // (regula din CLAUDE.md: orice `create table public.*` nou cere RLS + GRANT în același fișier — aici nu e cazul)
   for (const f of ['src/lib/materialPdf.js', 'src/components/IncarcaMaterial.jsx', 'api/ai-public.js', 'api/ai-pdf-context.js']) {

@@ -13,6 +13,7 @@
 // =====================================================================
 const ai = require('./ai');
 const { allRows } = require('./http');
+const { ownPdfRef, libraryPdfRef } = require('./pdfRef');
 
 const SOURCES = ['personal', 'public', 'site'];
 const FORMATS = ['interactive', 'pdf'];
@@ -157,7 +158,9 @@ async function resolveTarget(supa, item, { userId, profile, premiumFree = false 
     const p = r.payload || {};
     if (p.pdfPath) {
       try {
-        const { data: signed } = await supa.storage.from(p.bucket || 'personal-pdfs').createSignedUrl(p.pdfPath, 3600);
+        // audit SB-04: doar căi din dosarul proprietarului rândului, respectiv din public-library/
+        const ref = item.source === 'personal' ? ownPdfRef(p, r.user_id) : libraryPdfRef(p);
+        const { data: signed } = await supa.storage.from(ref.bucket).createSignedUrl(ref.path, 3600);
         url = signed?.signedUrl || null;
       } catch (e) { console.warn('catalog signedUrl:', e.message); }
     }

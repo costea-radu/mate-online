@@ -22,6 +22,7 @@
 const ai = require('./_lib/ai');
 const { storagePath, pageRenderer, toPdfData } = require('./_lib/pdftext');
 const B = require('./_lib/barem');
+const { libraryPdfRef } = require('./_lib/pdfRef');
 
 const MAX_PAGES = parseInt(process.env.AI_PDF_MAX_PAGES || '20', 10);
 const MAX_CHARS = parseInt(process.env.AI_PDF_MAX_CHARS || '20000', 10);
@@ -437,7 +438,10 @@ async function loadLibraryForUser(supa, libraryId, profile, userId = null) {
 async function downloadLibraryPdf(supa, row) {
   const p = (row && row.payload) || {};
   if (p.pdfPath) {
-    const { data, error } = await supa.storage.from(p.bucket || 'personal-pdfs').download(p.pdfPath);
+    // audit SB-04: calea din Storage se folosește doar pentru materialele de tip PDF
+    if (row.kind !== 'pdf') throw new Error('Materialul nu conține un PDF.');
+    const ref = libraryPdfRef(p); // audit SB-04: doar copii din public-library/, în personal-pdfs
+    const { data, error } = await supa.storage.from(ref.bucket).download(ref.path);
     if (error || !data) throw new Error('PDF-ul nu a putut fi descărcat' + (error?.message ? `: ${error.message}` : '.'));
     return Buffer.from(await data.arrayBuffer());
   }

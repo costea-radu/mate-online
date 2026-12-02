@@ -17,6 +17,7 @@
 // { origin:'upload', source:'pdf'|'docx'|'foto', fileName, pages, text?, pageTexts? }.
 // =====================================================================
 const ai = require('./_lib/ai');
+const { PDF_BUCKET, ownPdfRef, libraryPdfRef } = require('./_lib/pdfRef');
 
 function buildSearchText(kind, title, topic, payload) {
   let parts = [title || '', topic || ''];
@@ -161,8 +162,9 @@ module.exports = async function handler(req, res) {
       // (generat cu clientul admin — RLS nu-l blochează).
       if (data.kind === 'pdf' && data.payload?.pdfPath) {
         try {
-          const { data: signed } = await supa.storage.from(data.payload.bucket || 'personal-pdfs')
-            .createSignedUrl(data.payload.pdfPath, 3600);
+          const ref = libraryPdfRef(data.payload); // audit SB-04
+          const { data: signed } = await supa.storage.from(ref.bucket)
+            .createSignedUrl(ref.path, 3600);
           if (signed?.signedUrl) data.payload = { ...data.payload, signedUrl: signed.signedUrl };
         } catch (e) { console.warn('ai-public get signedUrl:', e.message); }
       }
@@ -207,14 +209,16 @@ module.exports = async function handler(req, res) {
       // rămâne întreg). Cititorii primesc URL semnat la 'get'.
       let pubPayload = kind === 'pdf' ? cleanPdfPayload(payload) : payload;
       if (kind === 'pdf' && payload?.pdfPath) {
-        const bucket = payload.bucket || 'personal-pdfs';
-        const { data: fileData, error: dlErr } = await supa.storage.from(bucket).download(payload.pdfPath);
+        // audit SB-04: sursa e doar un PDF din dosarul profesorului; destinația o construiește serverul
+        let src;
+        try { src = ownPdfRef(payload, userId); } catch (e) { return res.status(400).json({ error: e.message }); }
+        const { data: fileData, error: dlErr } = await supa.storage.from(src.bucket).download(src.path);
         if (dlErr || !fileData) return res.status(502).json({ error: 'PDF-ul nu a putut fi citit din Storage: ' + (dlErr?.message || 'necunoscut') });
         const copyPath = `public-library/${Date.now()}_${Math.random().toString(36).slice(2, 10)}.pdf`;
         const buf = Buffer.from(await fileData.arrayBuffer());
-        const { error: upErr } = await supa.storage.from(bucket).upload(copyPath, buf, { contentType: 'application/pdf', upsert: false });
+        const { error: upErr } = await supa.storage.from(PDF_BUCKET).upload(copyPath, buf, { contentType: 'application/pdf', upsert: false });
         if (upErr) return res.status(502).json({ error: 'Copia publică nu a putut fi creată: ' + upErr.message });
-        pubPayload = { ...pubPayload, pdfPath: copyPath, bucket };
+        pubPayload = { ...pubPayload, pdfPath: copyPath, bucket: PDF_BUCKET };
       }
 
       // Permite publicarea cu același nume; dacă ACELAȘI profesor a mai publicat
@@ -311,8 +315,10 @@ module.exports = async function handler(req, res) {
       await supa.from('ai_public_library').delete().eq('id', id);
       // ștergem și COPIA publică a PDF-ului din Storage (doar pe a noastră,
       // din public-library/ — nu fișierul privat al profesorului)
-      if (row.kind === 'pdf' && row.payload?.pdfPath && String(row.payload.pdfPath).startsWith('public-library/')) {
-        await supa.storage.from(row.payload.bucket || 'personal-pdfs').remove([row.payload.pdfPath]).catch(() => {});
+      if (row.kind === 'pdf' && row.payload?.pdfPath) {
+        let ref = null;
+        try { ref = libraryPdfRef(row.payload); } catch { /* audit SB-04: altă cale decât public-library/ — nu ștergem nimic */ }
+        if (ref) await supa.storage.from(ref.bucket).remove([ref.path]).catch(() => {});
       }
       await ensureThreeFree(supa); // dacă s-a șters un test gratuit, completează minimul
       return res.status(200).json({ ok: true });
