@@ -1,3 +1,10 @@
+-- ⛔ NU RULA ACEST FIȘIER (audit SB-10, 3 dec. 2026)
+-- O parte din instrucțiunile de aici au fost înlocuite de remedierile din audit (supabase/audit_SB*.sql).
+-- Rulat din nou, fișierul ar redeschide probleme închise: DB-01 (actualizarea profilului fără restricții), DB-03 (descărcarea fișierelor premium).
+-- Starea tuturor fișierelor SQL: supabase/STARE_SCRIPTURI.md. O bază nouă se reface din backup, nu din scripturi.
+-- Prima instrucțiune oprește intenționat rularea fișierului întreg:
+do $$ begin raise exception 'NU RULA: schema.sql e înlocuit parțial de remedierile din audit (vezi supabase/STARE_SCRIPTURI.md)'; end $$;
+
 -- =====================================================
 -- ExamenMate – Supabase Database Setup
 -- Rulează acest SQL în Supabase → SQL Editor → New Query

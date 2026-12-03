@@ -1,3 +1,10 @@
+-- ⛔ NU RULA ACEST FIȘIER (audit SB-10, 3 dec. 2026)
+-- Politicile de aici au fost înlocuite (fix_content_write_admin_only.sql: doar adminul scrie în content).
+-- Rulat din nou, fișierul ar lăsa orice cont autentificat să adauge sau să șteargă materiale din content.
+-- Starea tuturor fișierelor SQL: supabase/STARE_SCRIPTURI.md. O bază nouă se reface din backup, nu din scripturi.
+-- Prima instrucțiune oprește intenționat rularea fișierului întreg:
+do $$ begin raise exception 'NU RULA: fix_content_rls.sql e înlocuit (vezi supabase/STARE_SCRIPTURI.md)'; end $$;
+
 -- =====================================================
 -- Fix RLS: conținutul premium e vizibil tuturor (metadate)
 -- dar fișierele rămân protejate prin signed URL

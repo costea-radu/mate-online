@@ -1,3 +1,10 @@
+-- ⛔ NU RULA ACEST FIȘIER (audit SB-10, 3 dec. 2026)
+-- O parte din instrucțiunile de aici au fost înlocuite de remedierile din audit (supabase/audit_SB*.sql).
+-- Rulat din nou, fișierul ar redeschide probleme închise: DB-01 (scrierea în profiles), DB-02 (citirea profilurilor), DB-04 (scrierea în progress).
+-- Starea tuturor fișierelor SQL: supabase/STARE_SCRIPTURI.md. O bază nouă se reface din backup, nu din scripturi.
+-- Prima instrucțiune oprește intenționat rularea fișierului întreg:
+do $$ begin raise exception 'NU RULA: supabase_grants.sql e înlocuit parțial de remedierile din audit (vezi supabase/STARE_SCRIPTURI.md)'; end $$;
+
 -- ============================================================
 -- ExamenMATE — Script GRANT-uri Supabase
 -- Tabele: content, discussions, profiles, progress, rezolvari
