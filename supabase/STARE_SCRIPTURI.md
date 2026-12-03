@@ -12,7 +12,7 @@
 
 ## Rezumat
 
-120 fișiere: 83 aplicate, 2 aplicate și apoi înlocuite parțial (politici, funcții sau tabele schimbate ulterior), 5 blocate (⛔), 30 de alt tip (reparații, date, diagnostic sau cazuri speciale).
+123 fișiere: 84 aplicate, 2 aplicate și apoi înlocuite parțial (politici, funcții sau tabele schimbate ulterior), 7 blocate (⛔), 30 de alt tip (reparații, date, diagnostic sau cazuri speciale).
 
 Politicile create direct în panou, care nu apar în niciun fișier (constatarea DB-05 din audit): 3 pe Storage și 3 pe `discussion_likes`.
 
@@ -52,6 +52,9 @@ Politicile create direct în panou, care nu apar în niciun fișier (constatarea
 | `audit_SB06_progress_server.sql` | aplicat — în jurnalul Supabase (3 dec.) | — |  |
 | `audit_SB07a_ai_scriere.sql` | aplicat — în jurnalul Supabase (3 dec.) | 1 funcții, 2 politici |  |
 | `audit_SB07b_ai_limite.sql` | aplicat — în jurnalul Supabase (3 dec.) | — |  |
+| `audit_SB11_discussions_storage.sql` | aplicat — în jurnalul Supabase (3 dec.) | 2 politici |  |
+| `audit_SB12_handle_new_user.sql` | aplicat — în jurnalul Supabase (3 dec.) | 1 funcții |  |
+| `audit_SB13_privilegii.sql` | aplicat — în jurnalul Supabase (3 dec.) | — |  |
 | `bot_examene.sql` | aplicat (toate obiectele există) | 4 tabele |  |
 | `catalog_profesor.sql` | aplicat (toate obiectele există) | 1 tabele, 2 politici |  |
 | `content_reorder_trigger.sql` | aplicat (toate obiectele există) | 1 funcții |  |
@@ -73,7 +76,7 @@ Politicile create direct în panou, care nu apar în niciun fișier (constatarea
 | `fix_content_write_admin_only.sql` | aplicat (toate obiectele există) | 3 politici |  |
 | `fix_discussion_likes_unique.sql` | reparații, date sau diagnostic (rulat o dată; nu creează obiecte) | — |  |
 | `fix_discussions_profiles_rls.sql` | ⛔ NU RULA — blocat (SB-10); înlocuit de audit_SB03c | 1 politici | politici care nu (mai) există: public profiles readable (profiles) |
-| `fix_discussions_storage.sql` | aplicat (toate obiectele există) | 3 politici |  |
+| `fix_discussions_storage.sql` | ⛔ NU RULA — blocat; politicile bucketului discussions, înlocuite de audit_SB11 | 3 politici | politici care nu (mai) există: discussions_insert (storage.objects), discussions_select (storage.objects) |
 | `fix_google_trigger.sql` | aplicat (toate obiectele există) | 1 funcții |  |
 | `fix_grants_v3.sql` | reparații, date sau diagnostic (rulat o dată; nu creează obiecte) | — |  |
 | `fix_lints_14aug2026.sql` | reparații, date sau diagnostic (rulat o dată; nu creează obiecte) | — |  |
@@ -88,7 +91,7 @@ Politicile create direct în panou, care nu apar în niciun fișier (constatarea
 | `fix_schema_drift_columns.sql` | reparații, date sau diagnostic (rulat o dată; nu creează obiecte) | — |  |
 | `fix_security_definer_revoke.sql` | reparații, date sau diagnostic (rulat o dată; nu creează obiecte) | — |  |
 | `fix_security_lints_aug2026.sql` | reparații, date sau diagnostic (rulat o dată; nu creează obiecte) | — |  |
-| `fix_security_warnings.sql` | aplicat (toate obiectele există) | 1 politici |  |
+| `fix_security_warnings.sql` | ⛔ NU RULA — blocat; politica discussions_select, înlocuită de audit_SB11 | 1 politici | politici care nu (mai) există: discussions_select (storage.objects) |
 | `gamificare_lints.sql` | reparații, date sau diagnostic (rulat o dată; nu creează obiecte) | — |  |
 | `gamificare_v2.sql` | aplicat (toate obiectele există) | 5 tabele, 3 funcții, 3 politici |  |
 | `gamificare_v3_dueluri.sql` | aplicat (toate obiectele există) | 1 tabele |  |
