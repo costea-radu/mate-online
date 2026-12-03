@@ -6,6 +6,7 @@
 // =====================================================================
 const ai = require('./_lib/ai');
 const inactivity = require('./_lib/inactivity');
+const stergeCont = require('./_lib/stergeCont');
 
 module.exports = async function handler(req, res) {
   ai.applyCors(res);
@@ -36,9 +37,13 @@ module.exports = async function handler(req, res) {
         if (prof) await inactivity.archiveStudentData(supa, prof, 'self_delete');
       } catch (e) { console.error('ai-account: arhivarea rezultatelor a eșuat:', e.message); }
 
-      // apoi contul auth (ON DELETE CASCADE curăță profilul și datele legate)
-      try { await supa.auth.admin.deleteUser(userId); }
-      catch (e) { return res.status(500).json({ error: 'Nu am putut șterge contul: ' + e.message }); }
+      // apoi ștergerea completă (audit SB-14): abonamentul Stripe, fișierele din
+      // Storage, numele din postări/recenzii/bibliotecă și, la urmă, contul auth
+      try { await stergeCont.stergeContComplet(supa, userId); }
+      catch (e) {
+        console.error('ai-account: ștergerea completă a eșuat:', e.message);
+        return res.status(500).json({ error: 'Nu am putut șterge contul: ' + e.message });
+      }
       return res.status(200).json({ ok: true });
     }
 

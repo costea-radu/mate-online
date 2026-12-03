@@ -1,0 +1,76 @@
+// Audit SB-14 (LEG-02, PAY-02): ștergerea completă a contului.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { stergeContComplet, NUME_STERS } = require('../api/_lib/stergeCont');
+
+const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+
+function supaFals({ profil = null, fisiere = {}, eroareRemove = null } = {}) {
+  const log = [];
+  return {
+    log,
+    from: (t) => ({
+      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: t === 'profiles' ? profil : null, error: null }) }) }),
+      update: (v) => ({ eq: async (c, val) => { log.push(['update', t, v, c, val]); return { error: null }; } }),
+    }),
+    storage: {
+      from: (b) => ({
+        list: async (dir, { offset = 0 } = {}) => { const toate = (fisiere[b] || {})[dir] || []; return { data: toate.slice(offset, offset + 100), error: null }; },
+        remove: async (cai) => { log.push(['remove', b, cai]); return { error: eroareRemove }; },
+      }),
+    },
+    auth: { admin: { deleteUser: async (id) => { log.push(['deleteUser', id]); return { error: null }; } } },
+  };
+}
+const stripeFals = (status = 'active') => {
+  const log = [];
+  return { log, subscriptions: { retrieve: async (id) => ({ id, status }), cancel: async (id) => { log.push(id); return {}; } } };
+};
+
+test('ordinea: abonamentul, fișierele (și din subdosare), numele, abia apoi contul', async () => {
+  const supa = supaFals({
+    profil: { id: 'u1', subscription_id: 'sub_1' },
+    fisiere: {
+      'personal-pdfs': { u1: [{ name: 'a.pdf', id: '1' }, { name: 'fisiere-model', id: null }], 'u1/fisiere-model': [{ name: 'b.pdf', id: '2' }] },
+      discussions: { u1: [{ name: 'c.jpg', id: '3' }] },
+    },
+  });
+  const stripe = stripeFals('active');
+  const pasi = await stergeContComplet(supa, 'u1', { stripe });
+  assert.deepStrictEqual(stripe.log, ['sub_1']);
+  assert.deepStrictEqual(supa.log.filter((l) => l[0] === 'remove'), [['remove', 'personal-pdfs', ['u1/a.pdf', 'u1/fisiere-model/b.pdf']], ['remove', 'discussions', ['u1/c.jpg']]]);
+  const upd = supa.log.filter((l) => l[0] === 'update').map((l) => `${l[1]}.${Object.keys(l[2])[0]}=${Object.values(l[2])[0]}@${l[3]}`);
+  assert.deepStrictEqual(upd, [`discussions.author_name=${NUME_STERS}@user_id`, `reviews.author_name=${NUME_STERS}@user_id`, `ai_public_results.student_name=${NUME_STERS}@student_id`, `ai_public_library.creator_name=${NUME_STERS}@created_by`]);
+  assert.deepStrictEqual(supa.log[supa.log.length - 1], ['deleteUser', 'u1'], 'contul se șterge ultimul');
+  assert.deepStrictEqual(pasi, ['abonament anulat', '2 fișiere din personal-pdfs', '1 fișiere din discussions', 'cont șters']);
+});
+
+test('dacă un pas eșuează, contul nu se șterge', async () => {
+  const supa = supaFals({ profil: { id: 'u1', subscription_id: null }, fisiere: { discussions: { u1: [{ name: 'c.jpg', id: '3' }] } }, eroareRemove: { message: 'Storage indisponibil' } });
+  await assert.rejects(stergeContComplet(supa, 'u1', { stripe: stripeFals() }), /Storage indisponibil/);
+  assert.ok(!supa.log.some((l) => l[0] === 'deleteUser'));
+  const faraStripe = supaFals({ profil: { id: 'u2', subscription_id: 'sub_2' } });
+  const vechi = process.env.STRIPE_SECRET_KEY; delete process.env.STRIPE_SECRET_KEY;
+  try { await assert.rejects(stergeContComplet(faraStripe, 'u2'), /Stripe nu e configurat/); }
+  finally { if (vechi !== undefined) process.env.STRIPE_SECRET_KEY = vechi; }
+  assert.ok(!faraStripe.log.some((l) => l[0] === 'deleteUser'));
+});
+
+test('abonamentul deja anulat nu se mai anulează; fără abonament nu se atinge Stripe', async () => {
+  const s1 = stripeFals('canceled');
+  await stergeContComplet(supaFals({ profil: { id: 'u1', subscription_id: 'sub_1' } }), 'u1', { stripe: s1 });
+  assert.deepStrictEqual(s1.log, []);
+  const s2 = stripeFals('active');
+  await stergeContComplet(supaFals({ profil: { id: 'u3', subscription_id: null } }), 'u3', { stripe: s2 });
+  assert.deepStrictEqual(s2.log, []);
+});
+
+test('ambele drumuri de ștergere folosesc aceeași rutină (T-14.3)', () => {
+  for (const f of ['api/ai-account.js', 'api/account-cleanup.js']) {
+    const s = read(f);
+    assert.match(s, /stergeCont\.stergeContComplet\(supa, /, f);
+    assert.doesNotMatch(s, /auth\.admin\.deleteUser\(/, `${f}: fără deleteUser direct`);
+  }
+});

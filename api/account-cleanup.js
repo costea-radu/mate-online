@@ -24,6 +24,7 @@
 const { applyCors, admin, authUser, requireAdmin, isCronRequest } = require('./_lib/http');
 const mailer = require('./_lib/mailer');
 const inact = require('./_lib/inactivity');
+const stergeCont = require('./_lib/stergeCont');
 
 // Golește câmpurile de ștergere programată pentru o listă de conturi.
 async function clearSchedule(supa, ids) {
@@ -132,9 +133,8 @@ async function runCleanup(supa, { dry = false } = {}) {
       try {
         // întâi arhivăm rezultatele pentru mentorii elevului…
         stats.archivedFor += await inact.archiveStudentData(supa, p, 'inactivity');
-        // …apoi ștergem contul (CASCADE curăță profilul și datele lui)
-        const { error } = await supa.auth.admin.deleteUser(p.id);
-        if (error) throw new Error(error.message);
+        // …apoi ștergerea completă (audit SB-14): abonament, fișiere, nume, cont
+        await stergeCont.stergeContComplet(supa, p.id);
         stats.deleted++;
       } catch (e) {
         // arhiva rămâne; reîncercăm ștergerea la următoarea rulare
