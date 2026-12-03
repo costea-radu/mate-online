@@ -415,16 +415,8 @@ export const aiClient = {
     const { error: upErr } = await supabase.storage.from('personal-pdfs')
       .upload(path, blob, { contentType: 'application/pdf', upsert: false });
     if (upErr) {
-      // instalări fără bucket: doar PDF-urile mici mai încap ca base64 în payload
-      if (blob.size <= 700 * 1024) {
-        const b64 = await new Promise((resolve, reject) => {
-          const fr = new FileReader();
-          fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
-          fr.onerror = reject; fr.readAsDataURL(blob);
-        });
-        return this.saveLibraryItem({ kind: 'pdf', title, category, topic, payload: { ...extra, pdfBase64: b64, sources } });
-      }
-      throw new Error(`Storage indisponibil (${upErr.message}). Rulează scriptul supabase/personal_pdfs_bucket.sql în Supabase → SQL Editor.`);
+      // audit SB-07: PDF-urile nu se mai păstrează în bază (base64), doar în Storage
+      throw new Error(`PDF-ul nu s-a putut încărca (${upErr.message}). Mai încearcă.`);
     }
     try {
       return await this.saveLibraryItem({ kind: 'pdf', title, category, topic, payload: { ...extra, pdfPath: path, bucket: 'personal-pdfs', sources } });
