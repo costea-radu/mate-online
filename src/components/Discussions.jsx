@@ -55,7 +55,13 @@ async function autoriForum(posts) {
   return list.map(p => ({ ...p, profile: map[p.user_id] || null }));
 }
 
+// aceleași limite ca bucketul `discussions` (audit SB-11): imagini JPG/PNG/WebP sau PDF, cel mult 10 MB
+const TIPURI_ATASAMENT = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+const MAX_ATASAMENT = 10 * 1024 * 1024;
+
 async function uploadFile(file, userId) {
+  if (!TIPURI_ATASAMENT.includes(file.type)) throw new Error('Poți atașa doar imagini JPG, PNG sau WebP ori fișiere PDF.');
+  if (file.size > MAX_ATASAMENT) throw new Error('Fișierul e prea mare: poți atașa cel mult 10 MB.');
   const path = `${userId}/${Date.now()}_${file.name}`;
   const { error } = await supabase.storage.from('discussions').upload(path, file);
   if (error) throw error;
@@ -159,7 +165,7 @@ function PostForm({ fixedCategory, parentId, onPosted, onCancel, placeholder, is
           <button onClick={() => fileRef.current.click()} style={{ padding:'6px 13px', borderRadius:7, border:'1.5px solid #dde1e8', background:'#fff', cursor:'pointer', fontSize:'0.81rem', color:'var(--navy)', display:'flex', alignItems:'center', gap:5 }}>
             📎 Atașează
           </button>
-          <input ref={fileRef} type="file" accept="image/*,.pdf" style={{ display:'none' }} onChange={e => setFile(e.target.files[0] || null)} />
+          <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,.pdf" style={{ display:'none' }} onChange={e => setFile(e.target.files[0] || null)} />
           <div style={{ flex:1 }} />
           {onCancel && (
             <button onClick={onCancel} style={{ padding:'6px 13px', borderRadius:7, border:'1.5px solid #dde1e8', background:'#fff', cursor:'pointer', fontSize:'0.81rem', color:'#5a6170' }}>Anulează</button>
