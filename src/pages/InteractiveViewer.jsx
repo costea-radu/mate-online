@@ -10,7 +10,7 @@ import { awardBadges } from '../lib/badges';
 import { arenaChanged, onPregatire } from '../lib/arena';
 import PregatireToast, { deAratat } from '../components/PregatireToast';
 import { notaDinScor } from '../lib/nota';
-import { pastreazaScor } from '../lib/scorInAsteptare';
+import { pastreazaScor, eroareDefinitiva } from '../lib/scorInAsteptare';
 import TestModeBadge from '../components/TestModeBadge';
 import EinsteinIcon from '../components/EinsteinIcon';
 import { ReviewToast } from '../components/ReviewWidget';
@@ -318,14 +318,19 @@ export default function InteractiveViewer() {
       // Timpul petrecut în această sesiune (secunde) + cumulul anterior
       const sessionSeconds = Math.max(0, Math.round((Date.now() - startedAtRef.current) / 1000));
 
-      // 1) Drumul sigur (Etapa 3): serverul verifică răspunsurile (când le are)
-      //    și scrie `progress` cu rolul de serviciu; fără răspunsuri (teste
-      //    încărcate manual) salvează scorul trimis, plafonat
-      {
+      // Scorul se salvează DOAR prin server (audit SB-06, 3 dec. 2026): serverul verifică
+      // răspunsurile (când le are) și scrie `progress` cu rolul de serviciu; fără răspunsuri
+      // (teste încărcate manual) salvează scorul trimis, plafonat. Browserul nu mai scrie
+      // direct în `progress`. Dacă serverul nu răspunde, reîncercăm de două ori, apoi
+      // păstrăm scorul în browser — îl trimite ScorInAsteptare la următoarea deschidere.
+      // `grant`: tema trimisă cu „premium gratuit" — serverul acceptă scorul (D13).
+      let ultimaEroare = null;
+      for (let incercare = 0; incercare < 3; incercare += 1) {
+        if (incercare) await new Promise((gata) => setTimeout(gata, incercare * 2000));
         try {
           // 🧩 testul unui PDF (deschis din el sau direct): și exercițiile — punctajul cumulat al PDF-ului
           const itemi = pdfLegat ? (Array.isArray(items) && items.length ? items : await cereItemi()) : null;
-          const r = await aiClient.scoreSubmit({ contentId: item.id, answers: ans, score, maxScore, durationSec: sessionSeconds, duelId, ...(pdfLegat ? { pdfId: pdfLegat.id, itemi } : {}) });
+          const r = await aiClient.scoreSubmit({ contentId: item.id, answers: ans, score, maxScore, durationSec: sessionSeconds, duelId, ...(pdfLegat ? { pdfId: pdfLegat.id, itemi } : {}), grant });
           if (r?.ok) {
             if (pdfLegat && r.pdf && r.pdf.max > 0) setPdfCumul({ score: r.pdf.score, max: r.pdf.max, nota: r.pdf.nota != null ? Number(r.pdf.nota).toFixed(2) : null, adaugat: !!r.pdf.adaugat, nAlte: r.pdf.nAlte || 0 });
             setScoreSaved(true);
@@ -345,89 +350,20 @@ export default function InteractiveViewer() {
               .catch(() => {});
             return;
           }
+          ultimaEroare = new Error('Scorul nu s-a putut salva.');
         } catch (e) {
-          // serverul a respins scorul neverificat (pagină veche în cache):
-          // NU îl salvăm pe drumul vechi — elevul reîncarcă și rezolvă din nou
-          if (/verific/i.test(e?.message || '')) { setSaveError(e.message); return; }
-          console.warn('ai-score indisponibil, salvez direct:', e?.message);
+          // serverul a respins scorul (pagină veche în cache, test Premium fără drept,
+          // material șters): nu are rost să reîncercăm — elevul vede motivul
+          if (eroareDefinitiva(e?.message)) { setSaveError(e.message); return; }
+          ultimaEroare = e;
         }
       }
+      console.warn('ai-score indisponibil, păstrez scorul în browser:', ultimaEroare?.message);
+      const pastrat = pastreazaScor({ contentId: item.id, title: item.title, score, maxScore, answers: ans, durationSec: sessionSeconds, grant });
+      setSaveError(pastrat
+        ? 'Scorul nu s-a putut trimite acum. L-am păstrat în browser și îl salvăm automat la următoarea deschidere a site-ului.'
+        : (ultimaEroare?.message || 'Scorul nu s-a putut salva.'));
 
-      // 2) Drumul vechi — doar dacă serverul nu a răspuns (scriere directă, RLS)
-      try {
-        // Citește înregistrarea existentă pentru a cumula încercări și timp
-        let existing = null;
-        try {
-          const { data: ex } = await supabase
-            .from('progress')
-            .select('*')
-            .eq('user_id', user.id)
-            .eq('content_id', item.id)
-            .maybeSingle();
-          existing = ex || null;
-        } catch { /* prima încercare */ }
-
-        const attempts = (existing?.attempts || 0) + 1;
-        const timeSpent = (existing?.time_spent || 0) + sessionSeconds;
-
-        const base = {
-          user_id: user.id,
-          content_id: item.id,
-          score,
-          max_score: maxScore,
-          completed_at: new Date().toISOString(),
-          attempts,
-        };
-        // Snapshot: titlul/tipul/categoria testului se salvează ÎN rezultat,
-        // ca rezultatul să rămână lizibil și DUPĂ ștergerea materialului
-        // (supabase/pastreaza_rezultate.sql — fără el, coloanele lipsesc și
-        // se reia salvarea fără snapshot).
-        const snapshot = {
-          test_title: item.title || null,
-          content_type: item.content_type || null,
-          category: item.category || null,
-        };
-
-        // Încearcă complet (snapshot + time_spent); dacă lipsesc coloane
-        // (migrări nerulate), reia progresiv fără ele.
-        let { error } = await supabase
-          .from('progress')
-          .upsert({ ...base, ...snapshot, time_spent: timeSpent }, { onConflict: 'user_id,content_id' });
-        if (error) {
-          const retry1 = await supabase
-            .from('progress')
-            .upsert({ ...base, time_spent: timeSpent }, { onConflict: 'user_id,content_id' });
-          error = retry1.error;
-        }
-        if (error) {
-          const retry2 = await supabase
-            .from('progress')
-            .upsert(base, { onConflict: 'user_id,content_id' });
-          error = retry2.error;
-        }
-
-        if (!error) {
-          setScoreSaved(true);
-          setSavedScore({ score, maxScore });
-          setSaveError(null);
-          startedAtRef.current = Date.now(); // pregătește o eventuală reîncercare
-
-          // Meditații: dacă exercițiul era TEMĂ de la Profesorul Virtual, se
-          // bifează PE LOC „rezolvată" (nu abia la următoarea vizită pe /meditatii)
-          aiClient.meditatii({ action: 'homework_check' }).catch(() => {});
-
-          // Insigne: verifică dacă scorul aduce insigne noi (nu blocăm UI-ul)
-          awardBadges(user.id, { score, maxScore, attempts, category: item.category })
-            .then((earned) => { if (earned.length) setNewBadges(earned); })
-            .catch(() => {});
-        } else {
-          console.error('Progress save error:', error);
-          setSaveError(error.message || 'Scorul nu s-a putut salva.');
-        }
-      } catch (err) {
-        console.error('Progress save error:', err);
-        setSaveError(err.message || 'Scorul nu s-a putut salva.');
-      }
     }
 
     function handleMessage(event) {
@@ -558,7 +494,7 @@ export default function InteractiveViewer() {
       try {
         const r = await aiClient.scoreSubmit({
           contentId: item.id, answers: ans, score: 0, maxScore: 0,
-          durationSec: 0, duelId, partial: true,
+          durationSec: 0, duelId, partial: true, grant,
           keepalive: imediat,   // cererea pleacă până la capăt și dacă se închide fila
         });
         if (r?.ok && viu) setPartialSalvat({ la: Date.now(), score: r.score, maxScore: r.maxScore });

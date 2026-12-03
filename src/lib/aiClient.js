@@ -179,9 +179,10 @@ export const aiClient = {
   // Scorul unui test interactiv, VERIFICAT pe server din răspunsuri (Etapa 3)
   // pdfId + itemi (19 nov. 2026): testul deschis din PDF-ul lui („🧩 Interactiv") — exercițiile
   // rezolvate aici intră și în punctajul cumulat al PDF-ului (api/_lib/punctajCumulat.js)
-  scoreSubmit: ({ contentId, answers, score, maxScore, durationSec = 0, duelId = null, partial = false, keepalive = false, pdfId = null, itemi = null }) =>
+  // grant (audit SB-06): tema trimisă cu „premium gratuit" — serverul acceptă scorul la testul Premium
+  scoreSubmit: ({ contentId, answers, score, maxScore, durationSec = 0, duelId = null, partial = false, keepalive = false, pdfId = null, itemi = null, grant = null }) =>
     post('/api/ai-score',
-      { contentId, answers, score, maxScore, durationSec, ...(duelId ? { duelId } : {}), ...(partial ? { partial: true } : {}), ...(pdfId ? { pdfId, itemi: Array.isArray(itemi) ? itemi.slice(0, 120) : null } : {}) },
+      { contentId, answers, score, maxScore, durationSec, ...(duelId ? { duelId } : {}), ...(partial ? { partial: true } : {}), ...(pdfId ? { pdfId, itemi: Array.isArray(itemi) ? itemi.slice(0, 120) : null } : {}), ...(grant ? { grant } : {}) },
       { keepalive }),
 
   // Dueluri 1-la-1 (api/duel.js): list · optiuni · create · respond · set_open

@@ -27,6 +27,15 @@ const med = require('./_lib/meditatii');            // notaTest
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// „Grant" — temă trimisă cu „premium gratuit": tokenul semnat pe server
+// (api/_lib/catalog.js → resolveTarget) deschide testul Premium pentru acest elev
+// (aceeași verificare ca în api/get-file-url.js).
+function grantValid(grant, contentId, userId) {
+  if (!grant || typeof grant !== 'string') return false;
+  const g = ai.verifyToken(grant);
+  return !!(g && g.t === 'gt' && g.c === contentId && g.u === userId);
+}
+
 // 🧩 Testul interactiv deschis din PDF-ul lui: exercițiile rezolvate aici (puntea
 // src/lib/tutorBridge.js → MATE_ITEMS) intră în punctajul cumulat al PDF-ului. Doar la
 // testele întregi de examen (aceeași structură, Subiectele I–III); la fișe, punctajul
@@ -67,11 +76,14 @@ module.exports = async function handler(req, res) {
     const userId = await ai.authUser(req, supa);
     const profile = await ai.requireUser(supa, userId);
     const { contentId, answers = null, score: sc0 = 0, maxScore: mx0 = 100, durationSec = 0, duelId = null, partial = false, pdfId = null, itemi = null } = req.body || {};
+    const grant = (req.body && req.body.grant) || null; // audit SB-06: tema trimisă cu „premium gratuit"
     if (!contentId) return res.status(400).json({ error: 'contentId obligatoriu' });
 
     const { data: content } = await supa.from('content').select('*').eq('id', contentId).maybeSingle();
     if (!content) return res.status(404).json({ error: 'Material negăsit' });
-    if (!content.is_free && !ai.isPremium(profile) && !profile.is_admin) {
+    // D13 (audit SB-06, 3 dec. 2026): scorul se acceptă ori de câte ori elevul avea dreptul
+    // să deschidă testul — abonat, admin sau temă trimisă cu „premium gratuit" (`grant`)
+    if (!content.is_free && !ai.isPremium(profile) && !profile.is_admin && !grantValid(grant, content.id, userId)) {
       return res.status(403).json({ error: 'Acces interzis. Necesită abonament.' });
     }
 
@@ -215,3 +227,4 @@ module.exports = async function handler(req, res) {
 };
 
 module.exports.cumuleazaInPdf = cumuleazaInPdf;
+module.exports.grantValid = grantValid;

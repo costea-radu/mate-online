@@ -9,6 +9,11 @@
 // rezultatul stă 48 de ore în browser, iar după autentificare îl salvează
 // serverul, VERIFICAT din răspunsuri (src/components/ScorInAsteptare.jsx →
 // /api/ai-score). Logică pură — testată în test/scor-in-asteptare.test.js.
+//
+// Din 3 dec. 2026 (audit SB-06) tot aici ajunge și scorul unui elev autentificat
+// când serverul nu răspunde: browserul nu mai scrie direct în `progress`, deci
+// scorul așteaptă aici și îl trimite ScorInAsteptare la următoarea deschidere.
+// `grant` (opțional) = tema trimisă cu „premium gratuit".
 // =====================================================================
 export const CHEIE = 'em_scor_in_asteptare';
 export const VALABIL_MS = 48 * 3600 * 1000;
@@ -30,6 +35,7 @@ export function pastreazaScor(s, { storage = stocare(), now = Date.now() } = {})
     durationSec: Math.max(0, Math.min(6 * 3600, Math.round(Number(s.durationSec) || 0))),
     at: now,
     incercari: 0,
+    ...(s.grant ? { grant: String(s.grant).slice(0, 4000) } : {}),
   };
   try { storage.setItem(CHEIE, JSON.stringify(rand)); return true; } catch { return false; }
 }

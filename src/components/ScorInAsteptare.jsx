@@ -22,7 +22,7 @@ export default function ScorInAsteptare() {
     pornit.current = user.id;
     const s = incaOIncercare();
     if (!s) return;
-    aiClient.scoreSubmit({ contentId: s.contentId, answers: s.answers, score: s.score, maxScore: s.maxScore, durationSec: s.durationSec })
+    aiClient.scoreSubmit({ contentId: s.contentId, answers: s.answers, score: s.score, maxScore: s.maxScore, durationSec: s.durationSec, grant: s.grant || null })
       .then((r) => {
         uitaScorul();
         if (!r?.ok) return;

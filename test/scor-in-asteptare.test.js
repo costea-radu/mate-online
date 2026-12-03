@@ -61,7 +61,7 @@ test('salvarea după autentificare: cel mult 3 încercări; erorile definitive n
   assert.ok(!S.eroareDefinitiva('Failed to fetch') && !S.eroareDefinitiva(''));
   // componenta: după autentificare, prin serverul care verifică răspunsurile
   const c = read('src/components/ScorInAsteptare.jsx');
-  assert.match(c, /aiClient\.scoreSubmit\(\{ contentId: s\.contentId, answers: s\.answers, score: s\.score, maxScore: s\.maxScore, durationSec: s\.durationSec \}\)/);
+  assert.match(c, /aiClient\.scoreSubmit\(\{ contentId: s\.contentId, answers: s\.answers, score: s\.score, maxScore: s\.maxScore, durationSec: s\.durationSec, grant: s\.grant \|\| null \}\)/);
   assert.match(c, /if \(loading \|\| !user\?\.id \|\| pornit\.current === user\.id\) return;/, 'o singură dată per cont');
   assert.match(c, /\.catch\(\(e\) => \{ if \(eroareDefinitiva\(e\?\.message\)\) uitaScorul\(\); \}\)/);
   assert.match(read('src/App.jsx'), /<ScorInAsteptare \/>/);
