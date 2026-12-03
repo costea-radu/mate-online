@@ -48,6 +48,31 @@ async function rememberCustomer(supabase, userId, customerId) {
   }
 }
 
+// Audit SB-15 (PAY-05): registrul evenimentelor Stripe (tabela stripe_events).
+// Stripe reîncearcă evenimentele; cele deja procesate se confirmă fără alte efecte.
+// Registrul nu oprește niciodată plata: dacă tabela lipsește sau scrierea pică,
+// evenimentul se procesează ca înainte.
+async function registruEveniment(supabase, ev) {
+  try {
+    const created = ev.created ? new Date(ev.created * 1000).toISOString() : null;
+    const { error } = await supabase.from('stripe_events')
+      .upsert({ id: ev.id, type: ev.type, created }, { onConflict: 'id', ignoreDuplicates: true });
+    if (error) throw new Error(error.message);
+    const { data } = await supabase.from('stripe_events').select('processed').eq('id', ev.id).maybeSingle();
+    return { inregistrat: true, dejaProcesat: !!(data && data.processed) };
+  } catch (e) {
+    console.warn('stripe-webhook: registrul evenimentelor indisponibil:', e && e.message);
+    return { inregistrat: false, dejaProcesat: false };
+  }
+}
+
+async function marcheazaProcesat(supabase, id) {
+  try {
+    const { error } = await supabase.from('stripe_events').update({ processed: true }).eq('id', id);
+    if (error) throw new Error(error.message);
+  } catch (e) { console.warn('stripe-webhook: evenimentul nu s-a putut marca procesat:', e && e.message); }
+}
+
 const handler = async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).send('Method Not Allowed');
@@ -73,6 +98,9 @@ const handler = async function handler(req, res) {
     process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL,
     process.env.SUPABASE_SERVICE_ROLE_KEY
   );
+
+  const registru = await registruEveniment(supabase, stripeEvent);
+  if (registru.dejaProcesat) return res.status(200).json({ received: true, duplicate: true });
 
   try {
     switch (stripeEvent.type) {
@@ -292,10 +320,13 @@ const handler = async function handler(req, res) {
     return res.status(500).send('Webhook processing error');
   }
 
+  if (registru.inregistrat) await marcheazaProcesat(supabase, stripeEvent.id);
   return res.status(200).json({ received: true });
 };
 
 module.exports = handler;
+module.exports.registruEveniment = registruEveniment;
+module.exports.marcheazaProcesat = marcheazaProcesat;
 // IMPORTANT: config-ul trebuie atașat DUPĂ module.exports = handler — în
 // versiunea veche era setat înainte și era suprascris (bodyParser rămânea activ).
 module.exports.config = {
