@@ -4,6 +4,7 @@
 -- cu cheia de serviciu (în browser nu există scrieri — verificat pe 3 dec.).
 -- ai_personal_items („Testele mele”): browserul scrie în continuare, dar cel
 -- mult 500 de materiale pe cont (maximul de azi: 119).
+-- Aplicat pe 3 dec. 2026, ca migrația audit_sb07a_ai_scriere.
 -- Se poate rula de mai multe ori.
 -- =====================================================================
 
@@ -43,12 +44,16 @@ create trigger trg_ai_personal_items_cap
   for each row execute function public.ai_personal_items_cap();
 
 -- ---------------------------------------------------------------------
--- ANULARE (politicile de dinainte: conv_own și msg_own, ALL, rolul public):
+-- ANULARE (politicile de dinainte, citite din pg_policies pe 3 dec.):
 -- drop trigger if exists trg_ai_personal_items_cap on public.ai_personal_items;
 -- drop function if exists public.ai_personal_items_cap();
 -- grant insert, update, delete on table public.ai_conversations, public.ai_messages to authenticated;
 -- drop policy if exists conv_own_read on public.ai_conversations;
 -- drop policy if exists msg_own_read on public.ai_messages;
--- create policy conv_own on public.ai_conversations for all using (auth.uid() = user_id);
--- create policy msg_own on public.ai_messages for all using (exists (select 1 from public.ai_conversations c where c.id = ai_messages.conversation_id and c.user_id = auth.uid()));
+-- create policy conv_own on public.ai_conversations for all
+--   using ((auth.uid() = user_id) or (auth.role() = 'service_role'))
+--   with check ((auth.uid() = user_id) or (auth.role() = 'service_role'));
+-- create policy msg_own on public.ai_messages for all
+--   using ((auth.role() = 'service_role') or exists (select 1 from public.ai_conversations c where c.id = ai_messages.conversation_id and c.user_id = auth.uid()))
+--   with check ((auth.role() = 'service_role') or exists (select 1 from public.ai_conversations c where c.id = ai_messages.conversation_id and c.user_id = auth.uid()));
 -- ---------------------------------------------------------------------
