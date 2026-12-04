@@ -12,7 +12,7 @@
 
 ## Rezumat
 
-123 fișiere: 84 aplicate, 2 aplicate și apoi înlocuite parțial (politici, funcții sau tabele schimbate ulterior), 7 blocate (⛔), 30 de alt tip (reparații, date, diagnostic sau cazuri speciale).
+125 fișiere: 86 aplicate, 2 aplicate și apoi înlocuite parțial (politici, funcții sau tabele schimbate ulterior), 7 blocate (⛔), 30 de alt tip (reparații, date, diagnostic sau cazuri speciale).
 
 Politicile create direct în panou, care nu apar în niciun fișier (constatarea DB-05 din audit): 3 pe Storage și 3 pe `discussion_likes`.
 
@@ -55,6 +55,8 @@ Politicile create direct în panou, care nu apar în niciun fișier (constatarea
 | `audit_SB11_discussions_storage.sql` | aplicat — în jurnalul Supabase (3 dec.) | 2 politici |  |
 | `audit_SB12_handle_new_user.sql` | aplicat — în jurnalul Supabase (3 dec.) | 1 funcții |  |
 | `audit_SB13_privilegii.sql` | aplicat — în jurnalul Supabase (3 dec.) | — |  |
+| `audit_SB15_urme.sql` | aplicat — în jurnalul Supabase (3 dec.) | 2 tabele, 2 funcții, 2 politici |  |
+| `audit_SB16_index_vectorial.sql` | aplicat — în jurnalul Supabase (4 dec.) | — |  |
 | `bot_examene.sql` | aplicat (toate obiectele există) | 4 tabele |  |
 | `catalog_profesor.sql` | aplicat (toate obiectele există) | 1 tabele, 2 politici |  |
 | `content_reorder_trigger.sql` | aplicat (toate obiectele există) | 1 funcții |  |
