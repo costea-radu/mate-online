@@ -17,6 +17,7 @@
 // =====================================================================
 const ai = require('./ai');
 const mailer = require('./mailer');
+const plafonSistem = require('./plafonSistem'); // automat vs utilizatori în raport (audit SB-18)
 
 const ALERT_DAY_LEI = parseFloat(process.env.AI_ALERT_DAY_LEI || '20');
 const REPORT_ENABLED = process.env.AI_COST_REPORT !== '0';
@@ -90,9 +91,12 @@ async function dailyReport(supa) {
   const topHtml = top.map((u) =>
     `<tr><td style="padding:4px 10px 4px 0">${esc(u.full_name || u.email || (u.user_id ? String(u.user_id).slice(0, 8) : '(platformă — pre-generare etc.)'))}</td><td style="padding:4px 10px;text-align:right">${u.actiuni}</td><td style="padding:4px 0;text-align:right"><strong>${fmtLei(u.lei)}</strong></td></tr>`).join('');
 
+  let plafonHtml = '';
+  try { plafonHtml = await plafonSistem.rezumatHtml(supa); } catch { /* raportul merge și fără */ }
   const bodyHtml = `
     <p style="margin:6px 0">Ultimele 24 de ore: <strong>${fmtLei(s.totalLei)}</strong> · ${s.totalActions} acțiuni AI.</p>
     ${s.pregenServed ? `<p style="margin:6px 0">✅ ${s.pregenServed} răspunsuri servite GRATUIT din pre-generare${s.platformLei ? ` (generarea lor de fond: ${fmtLei(s.platformLei)})` : ''}.</p>` : ''}
+    ${plafonHtml}
     <p style="margin:12px 0 4px"><strong>Pe funcții</strong></p>
     <table style="border-collapse:collapse;font-size:13px">${rowsHtml}</table>
     ${topHtml ? `<p style="margin:12px 0 4px"><strong>Top utilizatori</strong></p><table style="border-collapse:collapse;font-size:13px">${topHtml}</table>` : ''}

@@ -1,6 +1,6 @@
 # Starea fișierelor SQL din `supabase/`
 
-*Generat pe 3 dec. 2026 (audit SB-10, problema DB-05), actualizat pe 4 dec. 2026 (SB-17), din fișierele din repo și din catalogul bazei de producție (tabele, funcții, politici).*
+*Generat pe 3 dec. 2026 (audit SB-10, problema DB-05), actualizat pe 5 dec. 2026 (SB-18), din fișierele din repo și din catalogul bazei de producție (tabele, funcții, politici).*
 
 ## Cum se aplică SQL-ul de acum înainte
 
@@ -12,7 +12,7 @@
 
 ## Rezumat
 
-127 fișiere: 86 aplicate, 3 aplicate și apoi înlocuite parțial (politici, funcții sau tabele schimbate ulterior), 7 blocate (⛔), 31 de alt tip (reparații, date, diagnostic sau cazuri speciale).
+128 fișiere: 87 aplicate, 4 aplicate și apoi înlocuite parțial (politici, funcții sau tabele schimbate ulterior), 7 blocate (⛔), 30 de alt tip (reparații, date, diagnostic sau cazuri speciale).
 
 Politicile create direct în panou, care nu apar în niciun fișier (constatarea DB-05 din audit): 3 pe Storage și 3 pe `discussion_likes`.
 
@@ -58,7 +58,8 @@ Politicile create direct în panou, care nu apar în niciun fișier (constatarea
 | `audit_SB15_urme.sql` | aplicat — în jurnalul Supabase (3 dec.) | 2 tabele, 2 funcții, 2 politici |  |
 | `audit_SB16_index_vectorial.sql` | aplicat — în jurnalul Supabase (4 dec.) | — |  |
 | `audit_SB17a_curatenie.sql` | aplicat — în jurnalul Supabase (4 dec.) | — |  |
-| `audit_SB17b_insigne.sql` | pregătit, neaplicat — se aplică după publicarea clientului cu insignele pe server (SB-17b) | — |  |
+| `audit_SB17b_insigne.sql` | aplicat — în jurnalul Supabase (5 dec.) | — |  |
+| `audit_SB18_plafon_sistem.sql` | aplicat — în jurnalul Supabase (5 dec.) | 1 funcții |  |
 | `bot_examene.sql` | aplicat (toate obiectele există) | 4 tabele |  |
 | `catalog_profesor.sql` | aplicat (toate obiectele există) | 1 tabele, 2 politici |  |
 | `content_reorder_trigger.sql` | aplicat (toate obiectele există) | 1 funcții |  |
@@ -104,7 +105,7 @@ Politicile create direct în panou, care nu apar în niciun fișier (constatarea
 | `gamificare_v6_public.sql` | aplicat (toate obiectele există) | 1 tabele, 1 politici |  |
 | `gamificare_v7_partial.sql` | reparații, date sau diagnostic (rulat o dată; nu creează obiecte) | — |  |
 | `gamificare_v8_misiune_zilnica.sql` | aplicat (toate obiectele există) | 1 tabele, 2 politici |  |
-| `gamification_schema.sql` | aplicat (toate obiectele există) | 1 tabele, 2 politici |  |
+| `gamification_schema.sql` | aplicat, apoi înlocuit parțial | 1 tabele, 2 politici | politici care nu (mai) există: users can insert own badges (user_badges) |
 | `groups_parents_schema.sql` | aplicat (toate obiectele există) | 2 tabele |  |
 | `inactive_accounts.sql` | aplicat (toate obiectele există) | 1 tabele |  |
 | `make_content_bucket_private.sql` | aplicat (toate obiectele există) | 1 politici |  |

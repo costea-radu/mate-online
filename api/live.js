@@ -48,6 +48,7 @@ const LA = require('./_lib/liveAccess');   // dreptul la 1-la-1: incluse (comune
 const LL = require('./_lib/liveLesson');
 const FIG = require('./_lib/figuri');      // desenul din PDF la problemele cu figură
 const tts = require('./_lib/tts');
+const plafonSistem = require('./_lib/plafonSistem'); // plafonul joburilor AI automate (audit SB-18)
 const mathcheck = require('./_lib/mathcheck');
 
 // încărcat leneș: ai-pdf-context aduce pdf-parse (greu) — doar când chiar trebuie
@@ -687,6 +688,7 @@ async function prepareLesson(supa, lessonId, { budgetMs = 55000, log = console.w
       const r = await LL.voiceScript(supa, { lessonId: row.id, script: row.script, teacher, audio, budgetMs: Math.max(20000, budgetMs - (Date.now() - t0) - 4000), log, only });
       const dur = row.status === 'gata' ? L.buildTimeline(row.script, audio, { mode: 'grup' }).duration : null;
       await save({ progress: { ...row.progress, audio, done: r.done, total: r.total }, cost_micro: (row.cost_micro || 0) + (r.cost || 0), ...(dur ? { duration_sec: dur } : {}) });
+      await plafonSistem.noteazaCost(supa, 'live-voce', r.cost);   // vocea lecției, și în evidența costurilor (audit SB-18)
     } else if ((voiceFix || (Array.isArray(dropAudio) && dropAudio.length)) && row.script && ['gata', 'audio', 'script'].includes(row.status) && tts.provider()) {
       const audio = { ...(row.progress?.audio || {}) };
       for (const id of Array.isArray(dropAudio) ? dropAudio : []) delete audio[String(id)];
@@ -718,6 +720,7 @@ async function prepareLesson(supa, lessonId, { budgetMs = 55000, log = console.w
       }
       // trecerile la rând fără nicio frază nouă, deși s-a încercat (cronul nu le reia la nesfârșit)
       const voiceTries = r.done > doneBefore ? 0 : (Number(row.progress?.voiceTries) || 0) + (r.failed ? 1 : 0);
+      await plafonSistem.noteazaCost(supa, 'live-voce', r.cost);   // vocea lecției, și în evidența costurilor (audit SB-18)
       // vocea nu merge acum (cheia, creditul, furnizorul — și după rezervele din tts.js):
       // nimic nou, doar erori → lecția pleacă acum; frazele cu voce generată o păstrează,
       // doar celelalte le rostește vocea browserului; restul se reia (cronul, „Generează vocea").
@@ -2217,6 +2220,10 @@ async function cron(supa) {
   // timp până la limita funcției (800 s); altfel o scrie rularea următoare sau sala de așteptare
   report.deferred = 0;
   const writeBy = LL.isClaude(LL.GEN_MODEL()) ? 7 * 60000 : Infinity;
+  // plafonul joburilor AI automate (audit SB-18, D17): peste prag, cronul pregătește doar lecțiile
+  // ședințelor cu elevi intrați sau cu bilete plătite; restul — și verificările automate — stau
+  const plafon = await plafonSistem.verifica(supa, 'live-lectie');
+  if (!plafon.ok) { report.plafon = plafonSistem.motiv(plafon); report.plafonOprite = 0; }
   for (const s of soon) {
     if (Date.now() - t0 > budget - 60000) break;
     try {
@@ -2235,6 +2242,13 @@ async function cron(supa) {
           supa.from('live_tickets').select('*', { count: 'exact', head: true }).eq('session_id', s.id).eq('status', 'platit'),
         ]);
         if (!(people || 0) && !(tickets || 0)) { report.skipped++; continue; }
+      }
+      if (!plafon.ok) {
+        const [{ count: people }, { count: tickets }] = await Promise.all([
+          supa.from('live_participants').select('*', { count: 'exact', head: true }).eq('session_id', s.id),
+          supa.from('live_tickets').select('*', { count: 'exact', head: true }).eq('session_id', s.id).eq('status', 'platit'),
+        ]);
+        if (!(people || 0) && !(tickets || 0)) { report.plafonOprite++; continue; }
       }
       const r = await prepareLesson(supa, l.id, { revoice, steps, budgetMs: Math.max(30000, budget - (Date.now() - t0) - 60000) });
       report.prepared.push({ session: s.id, lesson: l.id, status: r.status, done: r.done, total: r.total, revoice, steps });
@@ -2308,7 +2322,7 @@ async function cron(supa) {
   // 🤖 botul de verificare: lecțiile gata încă neverificate (sau cu verificarea veche) — câteva
   // pe rulare, fără AI și fără cost (vocea, întrebările la exerciții, itemii, fișierele din Storage)
   try {
-    if (Date.now() - t0 < budget - 30000) report.qa = await qaCron(supa, { max: QA_CRON_MAX() });
+    if (plafon.ok && Date.now() - t0 < budget - 30000) report.qa = await qaCron(supa, { max: QA_CRON_MAX() });
   } catch (e) { report.errors.push(`botul de verificare: ${e.message}`); }
   report.ms = Date.now() - t0;
   return report;

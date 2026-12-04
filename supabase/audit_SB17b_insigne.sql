@@ -1,6 +1,10 @@
 -- =====================================================================
 -- audit_SB17b_insigne.sql — Audit SB-17 (DB-10): insignele le acordă doar serverul
 --
+-- Aplicat pe 5 dec. 2026, ora 00:00, prin conectorul Supabase (migrația audit_sb17b_insigne), după
+-- publicarea commitului 6b6177f (verificat pe site: niciun fișier JS publicat nu mai inserează în
+-- user_badges). T-17.3: inserarea directă a elevului → 42501.
+--
 -- ⚠ NU se aplică înainte ca versiunea cu insignele pe server să fie publicată
 --   (api/_lib/insigne.js, apelat din api/ai-score.js și api/ai-correct.js). Până atunci,
 --   browserul vechi încă scrie singur în user_badges și ar primi eroare.

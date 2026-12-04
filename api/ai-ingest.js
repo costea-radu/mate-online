@@ -23,6 +23,7 @@ const ai = require('./_lib/ai');
 const pregen = require('./_lib/pregen');
 const indiciiTest = require('./_lib/indiciiTest');   // 💡 indiciile testelor de EN (26 nov. 2026)
 const costwatch = require('./_lib/costwatch');
+const plafonSistem = require('./_lib/plafonSistem'); // plafonul joburilor AI automate (audit SB-18)
 
 const BATCH = parseInt(process.env.AI_INGEST_BATCH || '20', 10);
 // buget de timp per rulare (PDF-urile se citesc din cache, dar prima indexare
@@ -212,7 +213,10 @@ async function processQueue(supa) {
 // (câteva materiale per rulare; nu blochează niciodată indexarea).
 async function processWithPregen(supa) {
   const q = await processQueue(supa);
-  if (q.remaining === 0) {
+  // plafonul joburilor AI automate (audit SB-18, D17): peste prag, pre-generarea și indiciile stau
+  const plafon = q.remaining === 0 ? await plafonSistem.verifica(supa, 'ai-pregen') : null;
+  if (plafon && !plafon.ok) q.plafon = plafonSistem.motiv(plafon);
+  else if (q.remaining === 0) {
     try { q.pregen = await pregen.processBatch(supa); }
     catch (e) { console.warn('pregen în cron:', e.message); q.pregen = { pregenerated: 0, note: e.message }; }
     // indiciile exercițiilor din testele de EN care n-au indicii în fișier — câteva teste
@@ -246,6 +250,9 @@ async function pregenRun(supa, { maxMs = PREGEN_RUN_MS } = {}) {
   const t0 = Date.now();
   let pregenerated = 0, revalidated = 0, batches = 0, failed = 0, lastError = null, note = null;
   do {
+    // butonul din admin rulează tot sub plafonul joburilor automate (audit SB-18)
+    const plafon = await plafonSistem.verifica(supa, 'ai-pregen');
+    if (!plafon.ok) { note = plafonSistem.motiv(plafon); break; }
     const r = await pregen.processBatch(supa, undefined, { concurrency: PREGEN_RUN_CONC });
     batches++;
     pregenerated += r.pregenerated || 0;
