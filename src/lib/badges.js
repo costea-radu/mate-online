@@ -1,6 +1,6 @@
 // =====================================================================
 // src/lib/badges.js — insignele elevilor (gamificare)
-// Acordate client-side la salvarea scorului (InteractiveViewer) și citite
+// Acordate pe server la salvarea scorului (api/_lib/insigne.js) și citite
 // de Profesorul Virtual (backend: tabela user_badges) pentru felicitări.
 // Necesită scriptul supabase/gamification_schema.sql rulat o dată.
 // =====================================================================
@@ -51,50 +51,8 @@ export const BADGES = [
     desc: 'Ai lucrat la testul zilei în 50 de zile.', check: () => false },
 ];
 
-// Verifică și acordă insignele noi după un scor salvat.
-// Returnează lista definițiilor proaspăt câștigate (posibil goală).
-export async function awardBadges(userId, { score = 0, maxScore = 0, attempts = 1, category = null } = {}) {
-  if (!userId) return [];
-  try {
-    // Totalurile din progres (categoria vine prin FK către content)
-    const { data: prog } = await supabase
-      .from('progress')
-      .select('score, max_score, content:content_id ( category )')
-      .eq('user_id', userId);
-    const rows = prog || [];
-    const byCategory = {};
-    let perfect = 0;
-    rows.forEach((r) => {
-      const cat = r.content?.category;
-      if (cat) byCategory[cat] = (byCategory[cat] || 0) + 1;
-      if (r.max_score > 0 && r.score >= r.max_score) perfect++;
-    });
-    const ctx = {
-      pct: maxScore > 0 ? Math.round((score / maxScore) * 100) : 0,
-      attempts: attempts || 1,
-      category,
-      totals: { completed: rows.length, perfect, byCategory },
-    };
-
-    const candidates = BADGES.filter((b) => { try { return b.check(ctx); } catch { return false; } });
-    if (!candidates.length) return [];
-
-    const { data: have, error: haveErr } = await supabase
-      .from('user_badges').select('badge_id').eq('user_id', userId);
-    if (haveErr) return []; // tabela lipsește (scriptul SQL nu a fost rulat) — nu deranjăm elevul
-    const owned = new Set((have || []).map((b) => b.badge_id));
-    const fresh = candidates.filter((b) => !owned.has(b.id));
-    if (!fresh.length) return [];
-
-    const { error } = await supabase.from('user_badges').insert(
-      fresh.map((b) => ({ user_id: userId, badge_id: b.id, name: b.name, icon: b.icon }))
-    );
-    if (error) return [];
-    return fresh;
-  } catch {
-    return [];
-  }
-}
+// Acordarea insignelor se face pe server (api/_lib/insigne.js, audit SB-17):
+// browserul nu mai scrie în user_badges; aici rămân descrierile și citirea.
 
 // Insignele elevului (pentru profil)
 export async function getMyBadges(userId) {

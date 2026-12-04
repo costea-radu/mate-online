@@ -8,7 +8,7 @@
 //       19 nov. 2026): exercițiile rezolvate aici intră și în punctajul CUMULAT al PDF-ului
 //       (api/_lib/punctajCumulat.js), doar dacă testul e chiar al PDF-ului (principalul lui
 //       sau unul făcut după el — content.pdf_sursa_id).
-// Răspuns: { ok, score, maxScore, verified, attempts, timeSpent, correct?, total?, pdf? }
+// Răspuns: { ok, score, maxScore, verified, attempts, timeSpent, insigne, correct?, total?, pdf? }
 //   verified=true  → scorul a fost RECALCULAT din cheile materialului;
 //   verified=false → materialul nu are chei citibile (test încărcat manual) —
 //                    se salvează scorul trimis, plafonat (ca înainte).
@@ -24,6 +24,7 @@ const misiune = require('./_lib/misiune');
 const pregatire = require('./_lib/pregatireZilnica'); // „🎯 Pregătește-mă de examen" — și o parte de test contează
 const PC = require('./_lib/punctajCumulat');        // punctajul cumulat al PDF-ului (19 nov. 2026)
 const med = require('./_lib/meditatii');            // notaTest
+const insigneLib = require('./_lib/insigne');       // insignele, acordate pe server (audit SB-17)
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -219,7 +220,10 @@ module.exports = async function handler(req, res) {
       catch (e) { console.warn('ai-score: punctajul cumulat al PDF-ului:', e.message); }
     }
 
-    return res.status(200).json({ ok: true, score: v.score, maxScore: v.maxScore, verified: v.verified, attempts, timeSpent, correct: v.correct ?? null, total: v.total ?? null, xp: gami, duel: duelRez, turneu: turneuRez, misiune: misiuneRez, pregatire: pregatireRez, pdf: pdfRez });
+    // insignele se acordă pe server (audit SB-17, DB-10); browserul doar le arată
+    const insigne = await insigneLib.acordaInsigne(supa, userId, { score: v.score, maxScore: v.maxScore, attempts, category: content.category || null });
+
+    return res.status(200).json({ ok: true, score: v.score, maxScore: v.maxScore, verified: v.verified, attempts, timeSpent, insigne, correct: v.correct ?? null, total: v.total ?? null, xp: gami, duel: duelRez, turneu: turneuRez, misiune: misiuneRez, pregatire: pregatireRez, pdf: pdfRez });
   } catch (err) {
     console.error('ai-score error:', err);
     return res.status(err.status || 500).json({ error: err.message || 'Eroare server', code: err.code || null });

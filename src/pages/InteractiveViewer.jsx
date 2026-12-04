@@ -6,7 +6,6 @@ import { useAuth } from '../context/AuthContext';
 import { aiClient } from '../lib/aiClient';
 import { ChatPanel, TutorFab } from '../components/AITutor';
 import { injectTutorBridge } from '../lib/tutorBridge';
-import { awardBadges } from '../lib/badges';
 import { arenaChanged, onPregatire } from '../lib/arena';
 import PregatireToast, { deAratat } from '../components/PregatireToast';
 import { notaDinScor } from '../lib/nota';
@@ -345,9 +344,8 @@ export default function InteractiveViewer() {
             if (r.misiune) { setMisiuneRez(r.misiune); arenaChanged(); }
             // 🎯 Pregătește-mă de examen: ziua bifată (sau cât mai e până la bifă)
             arataPregatire(r.pregatire);
-            awardBadges(user.id, { score: r.score, maxScore: r.maxScore, attempts: r.attempts || 1, category: item.category })
-              .then((earned) => { if (earned.length) setNewBadges(earned); })
-              .catch(() => {});
+            // insignele le acordă serverul (audit SB-17) — aici doar le arătăm
+            if (Array.isArray(r.insigne) && r.insigne.length) setNewBadges(r.insigne);
             return;
           }
           ultimaEroare = new Error('Scorul nu s-a putut salva.');

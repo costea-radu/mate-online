@@ -24,7 +24,6 @@ import SpatiuDeLucru from './SpatiuDeLucru';
 import { speechRecognitionSupported, startDictation, recordAudio, blobToBase64, ttsSupported, stopSpeaking, playAnswer, sentencesOf, unlockSpeech, ttsProblem } from '../lib/voice';
 import { extractTutorActions } from '../lib/tutorBridge';
 import { renderFigure, extractFigureMarkers } from '../lib/figureRender'; // figuri desenate în chat (Etapa 3)
-import { awardBadges } from '../lib/badges';
 import { notaDinScor } from '../lib/nota';
 import AIPoweredBy from './AIPoweredBy';
 import { MathInsertButton, MathInsertPanel, insertAtCursor } from './math/MathInput';
@@ -550,11 +549,7 @@ export function ChatPanel({ context = {}, compact = false, initialMode = 'tutor'
       }
       // pe tablă: Prof. Tudor spune rezultatul (punctajul rămâne scris pe tablă)
       if (boardMode && speaker) speaker.say(`${r.feedback || 'Am corectat lucrarea ta — punctajul e pe tablă.'}${context.meditatii ? ' Cum mergem mai departe?' : ''}`, { key: 'chat' });
-      // insigne, ca la testele interactive (doar când punctajul s-a salvat)
-      if (user && r.saved && r.saved.kind !== 'nesalvat') {
-        awardBadges(user.id, { score: r.score, maxScore: r.maxScore, attempts: r.attempts || 1, category: form.src.category })
-          .catch(() => {});
-      }
+      // insignele le acordă serverul la salvarea punctajului (api/ai-correct.js, audit SB-17)
     } catch (e) {
       setError(e.message);
       if (e.premium) setUpsell(true);

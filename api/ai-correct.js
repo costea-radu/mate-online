@@ -38,6 +38,7 @@ const duel = require('./_lib/duel');
 const turneu = require('./_lib/turneu');
 const pregatire = require('./_lib/pregatireZilnica'); // „Pregătește-mă de examen": ziua se bifează și cu o parte de test
 const PC = require('./_lib/punctajCumulat');        // punctajul cumulat pe exerciții, între metode (19 nov. 2026)
+const insigneLib = require('./_lib/insigne');       // insignele, acordate pe server (audit SB-17)
 // metodele de rezolvare din vizualizatorul PDF care ajung la formular (src/pages/PDFViewer.jsx)
 const METODE_FORMULAR = ['pdf', 'poza', 'chat', 'foaie'];
 
@@ -798,6 +799,10 @@ Răspunde DOAR cu JSON: {"items":[{"id":"<id-ul cerinței>","puncte":<număr>,"v
     catch (e) { console.warn('ai-correct meditatii:', e.message); }
   }
 
+  // insignele, ca la testele interactive (doar când punctajul s-a salvat) — pe server (audit SB-17)
+  const insigne = saved && saved.kind !== 'nesalvat'
+    ? await insigneLib.acordaInsigne(supa, userId, { score, maxScore, attempts, category })
+    : [];
   return res.status(200).json({
     conversationId: convId, messageId,
     items: graded, score, maxScore, pct, nota,
@@ -805,7 +810,7 @@ Răspunde DOAR cu JSON: {"items":[{"id":"<id-ul cerinței>","puncte":<număr>,"v
     feedback, necompletate,
     // punctajul TESTULUI, cumulat cu cerințele corectate mai devreme (alte metode)
     cumulat: cum ? { score: scorTest, max: maxTest, pct: pctTest, nota: notaTest, dinAlte: cum.dinAlte, nAlte: cum.nAlte, metode: cum.metode } : null,
-    saved, attempts, timeSpent, mistakeIds, pregatire: pregatireRez,
+    saved, attempts, timeSpent, mistakeIds, pregatire: pregatireRez, insigne,
   });
 }
 

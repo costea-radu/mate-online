@@ -1,6 +1,6 @@
 # Starea fișierelor SQL din `supabase/`
 
-*Generat pe 3 dec. 2026 (audit SB-10, problema DB-05), din fișierele din repo și din catalogul bazei de producție (tabele, funcții, politici).*
+*Generat pe 3 dec. 2026 (audit SB-10, problema DB-05), actualizat pe 4 dec. 2026 (SB-17), din fișierele din repo și din catalogul bazei de producție (tabele, funcții, politici).*
 
 ## Cum se aplică SQL-ul de acum înainte
 
@@ -12,7 +12,7 @@
 
 ## Rezumat
 
-125 fișiere: 86 aplicate, 2 aplicate și apoi înlocuite parțial (politici, funcții sau tabele schimbate ulterior), 7 blocate (⛔), 30 de alt tip (reparații, date, diagnostic sau cazuri speciale).
+127 fișiere: 86 aplicate, 3 aplicate și apoi înlocuite parțial (politici, funcții sau tabele schimbate ulterior), 7 blocate (⛔), 31 de alt tip (reparații, date, diagnostic sau cazuri speciale).
 
 Politicile create direct în panou, care nu apar în niciun fișier (constatarea DB-05 din audit): 3 pe Storage și 3 pe `discussion_likes`.
 
@@ -38,7 +38,7 @@ Politicile create direct în panou, care nu apar în niciun fișier (constatarea
 | `ai_tutor_v2.sql` | aplicat (toate obiectele există) | 1 tabele, 1 politici |  |
 | `ai_tutor_v3.sql` | aplicat (toate obiectele există) | 1 tabele, 3 politici |  |
 | `ai_tutor_v4.sql` | aplicat (toate obiectele există) | 1 tabele, 1 politici |  |
-| `ai_tutor_v5.sql` | aplicat (toate obiectele există) | 4 tabele, 5 funcții, 6 politici |  |
+| `ai_tutor_v5.sql` | aplicat, apoi înlocuit parțial | 4 tabele, 5 funcții, 6 politici | politici care nu (mai) există: dislike_own_write (discussion_likes), dislike_read (discussion_likes) |
 | `ai_tutor_v6-delete-notifications.sql` | aplicat (toate obiectele există) | 1 funcții |  |
 | `ai_tutor_v6.sql` | aplicat (toate obiectele există) | 2 tabele, 4 politici |  |
 | `ai_tutor_v7.sql` | aplicat (toate obiectele există) | 1 tabele, 3 politici |  |
@@ -57,6 +57,8 @@ Politicile create direct în panou, care nu apar în niciun fișier (constatarea
 | `audit_SB13_privilegii.sql` | aplicat — în jurnalul Supabase (3 dec.) | — |  |
 | `audit_SB15_urme.sql` | aplicat — în jurnalul Supabase (3 dec.) | 2 tabele, 2 funcții, 2 politici |  |
 | `audit_SB16_index_vectorial.sql` | aplicat — în jurnalul Supabase (4 dec.) | — |  |
+| `audit_SB17a_curatenie.sql` | aplicat — în jurnalul Supabase (4 dec.) | — |  |
+| `audit_SB17b_insigne.sql` | pregătit, neaplicat — se aplică după publicarea clientului cu insignele pe server (SB-17b) | — |  |
 | `bot_examene.sql` | aplicat (toate obiectele există) | 4 tabele |  |
 | `catalog_profesor.sql` | aplicat (toate obiectele există) | 1 tabele, 2 politici |  |
 | `content_reorder_trigger.sql` | aplicat (toate obiectele există) | 1 funcții |  |
@@ -66,7 +68,7 @@ Politicile create direct în panou, care nu apar în niciun fișier (constatarea
 | `curata_descrieri_agent.sql` | reparații, date sau diagnostic (rulat o dată; nu creează obiecte) | — |  |
 | `delete_account_function.sql` | aplicat (toate obiectele există) | 1 funcții |  |
 | `diagnostic_rezultate_disparute.sql` | reparații, date sau diagnostic (rulat o dată; nu creează obiecte) | — |  |
-| `discussions_schema.sql` | aplicat, apoi înlocuit parțial | 1 tabele, 7 politici | politici care nu (mai) există: discuții publice citire (storage.objects), discuții upload autentificat (storage.objects), discuții ștergere proprie (storage.objects) |
+| `discussions_schema.sql` | aplicat, apoi înlocuit parțial | 1 tabele, 7 politici | politici care nu (mai) există: toți pot citi discuțiile (discussions), utilizatorii autentificați pot posta (discussions), utilizatorii pot edita propriile postări (discussions), utilizatorii pot șterge propriile postări (discussions), discuții publice citire (storage.objects), discuții upload autentificat (storage.objects), discuții ștergere proprie (storage.objects) |
 | `discussions_update.sql` | reparații, date sau diagnostic (rulat o dată; nu creează obiecte) | — |  |
 | `email_system.sql` | aplicat (toate obiectele există) | 3 tabele |  |
 | `explicatii_grila.sql` | aplicat — în jurnalul Supabase (19 nov.) | 1 tabele, 1 politici |  |
@@ -141,7 +143,7 @@ Politicile create direct în panou, care nu apar în niciun fișier (constatarea
 | `statistici_vizitatori.sql` | aplicat — în jurnalul Supabase (19 nov.) | 1 funcții |  |
 | `statistici_vizite.sql` | aplicat (toate obiectele există) | 1 tabele, 1 funcții, 1 politici |  |
 | `storage_fisiere_premium.sql` | aplicat — în jurnalul Supabase (19 nov. (SB-02)) | 3 politici |  |
-| `supabase_grants.sql` | ⛔ NU RULA — blocat (SB-10); înlocuit parțial de audit_SB01, SB03c, SB06 | 16 politici | politici care nu (mai) există: discussions_delete_own (discussions), profiles_insert_own (profiles), profiles_select_all (profiles), progress_insert_own (progress), progress_update_own (progress) |
+| `supabase_grants.sql` | ⛔ NU RULA — blocat (SB-10); înlocuit parțial de audit_SB01, SB03c, SB06 | 16 politici | politici care nu (mai) există: content_modify_service (content), content_select_public (content), discussions_delete_own (discussions), profiles_insert_own (profiles), profiles_select_all (profiles), progress_insert_own (progress), progress_update_own (progress), rezolvari_modify_service (rezolvari), rezolvari_select_public (rezolvari) |
 | `teacher_student_schema.sql` | aplicat (toate obiectele există) | 1 funcții |  |
 | `teme_elevi.sql` | aplicat (toate obiectele există) | 3 tabele, 6 politici |  |
 | `teme_grupa.sql` | aplicat (toate obiectele există) | 4 tabele, 7 politici |  |
