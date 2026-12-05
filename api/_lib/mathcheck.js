@@ -24,6 +24,80 @@ const MAX_EXPR = 300; // expresii mai lungi nu sunt răspunsuri, ci text — nu 
 
 const REL_TOL = 1e-6;
 
+// ─── Lista albă (audit R4.3, 5 dec. 2026) ─────────────────────────────────
+// mathjs evaluează ce tastează elevii și ce cere modelul prin calculator (tools.js →
+// evaluateExpr). Înainte de orice evaluare, arborele expresiei trebuie să conțină doar
+// numere, variabile, operatori aritmetici și funcțiile din FUNCTII_PERMISE: fără accesări
+// de proprietăți, atribuiri, funcții definite pe loc, blocuri, intervale (1:1e9), condiții
+// sau texte. Limitele de mărime țin locul unei limite de timp (mathjs rulează sincron).
+const FUNCTII_PERMISE = new Set([
+  'sqrt', 'cbrt', 'nthRoot', 'abs', 'sign', 'exp', 'log', 'log10', 'log2', 'pow', 'hypot',
+  'sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'asin', 'acos', 'atan', 'acot', 'atan2', 'sinh', 'cosh', 'tanh',
+  'floor', 'ceil', 'round', 'fix', 'mod', 'gcd', 'lcm', 'isPrime', 'factorial', 'combinations', 'permutations',
+  'min', 'max', 'sum', 'prod', 'mean', 'median', 'mode', 'std', 'variance',
+  'det', 'inv', 'transpose', 'trace', 'dot', 'cross', 'norm', 'matrix', 'distance',
+  'add', 'subtract', 'multiply', 'divide', 'unaryMinus', 'fraction', 'number',
+]);
+const OPERATORI_PERMISI = new Set(['add', 'subtract', 'multiply', 'divide', 'pow', 'unaryMinus', 'unaryPlus', 'factorial', 'mod',
+  'dotMultiply', 'dotDivide', 'dotPow', 'ctranspose', 'to']);
+const NUME_INTERZISE = new Set(['constructor', 'prototype', '__proto__', 'hasOwnProperty', 'isPrototypeOf', 'toString', 'valueOf',
+  'eval', 'Function', 'require', 'process', 'global', 'globalThis', 'window', 'import', 'createUnit', 'evaluate', 'parse',
+  'compile', 'simplify', 'derivative', 'resolve', 'reviver', 'config', 'typed', 'chain']);
+const MAX_NODURI = 300, MAX_ELEMENTE = 100, MAX_ARG_COMBINATORIC = 1000;
+
+// simplify("…") și derivative("…", "x") — calculatorul modelului (tools.js): textul dintre
+// ghilimele trece prin aceleași reguli, iar variabila de derivare e un nume simplu.
+const FUNCTII_SIMBOLICE = new Set(['simplify', 'derivative']);
+
+function verificaNod(n, st) {
+  if (++st.noduri > MAX_NODURI) throw new Error('expresie prea complexă');
+  if (n.isConstantNode) { if (typeof n.value !== 'number') throw new Error('doar numere'); return; }
+  if (n.isSymbolNode) {
+    if (NUME_INTERZISE.has(n.name) || !/^[A-Za-z_][A-Za-z0-9_]{0,24}$/.test(n.name)) throw new Error(`nume nepermis: ${n.name}`);
+    return;
+  }
+  if (n.isParenthesisNode) { verificaNod(n.content, st); return; }
+  if (n.isOperatorNode) {
+    if (!OPERATORI_PERMISI.has(n.fn)) throw new Error(`operator nepermis: ${n.op}`);
+    n.args.forEach((x) => verificaNod(x, st));
+    return;
+  }
+  if (n.isFunctionNode) {
+    const nume = n.fn && n.fn.isSymbolNode ? n.fn.name : null;
+    if (FUNCTII_SIMBOLICE.has(nume)) {
+      const [e, v] = n.args;
+      const text = (x) => !!x && x.isConstantNode && typeof x.value === 'string';
+      if (!text(e) || n.args.length > (nume === 'derivative' ? 2 : 1)) throw new Error(`${nume}: doar ${nume}("expresie"${nume === 'derivative' ? ', "x"' : ''})`);
+      if (nume === 'derivative' && !(text(v) && /^[A-Za-z][A-Za-z0-9_]{0,9}$/.test(v.value))) throw new Error('derivative: variabila e un nume simplu');
+      if (e.value.length > MAX_EXPR) throw new Error('expresie prea lungă');
+      verificaNod(math.parse(e.value), st);
+      return;
+    }
+    if (!nume || !FUNCTII_PERMISE.has(nume)) throw new Error(`funcție nepermisă: ${nume || '?'}`);
+    if (['combinations', 'permutations', 'factorial'].includes(nume)
+        && n.args.some((x) => x.isConstantNode && Math.abs(Number(x.value)) > MAX_ARG_COMBINATORIC)) throw new Error('număr prea mare');
+    n.args.forEach((x) => verificaNod(x, st));
+    return;
+  }
+  if (n.isArrayNode) {
+    st.elemente += n.items.length;
+    if (st.elemente > MAX_ELEMENTE) throw new Error('matrice prea mare');
+    n.items.forEach((x) => verificaNod(x, st));
+    return;
+  }
+  throw new Error(`construcție nepermisă: ${n.type}`);
+}
+
+function arboreSigur(expr) {
+  const s = String(expr == null ? '' : expr);
+  if (!s.trim()) throw new Error('expresie goală');
+  if (s.length > MAX_EXPR) throw new Error('expresie prea lungă');
+  const node = math.parse(s);
+  verificaNod(node, { noduri: 0, elemente: 0 });
+  return node;
+}
+const evalSigur = (expr, scope) => arboreSigur(expr).compile().evaluate(scope || {});
+
 // ─── Normalizare ─────────────────────────────────────────────────────────────
 // unitatea e despărțită de număr (nu tăiem „l" din „isoscel")
 const UNIT_RE = /(?<![a-zA-Zăâîșț])\s*(?:cm|dm|mm|km|m|kg|g|lei|ron|ore|ora|minute|min|secunde|sec|s|l|ml|grade|°|km\/h|m\/s|u\.?m\.?|unit[ăa][țt]i)(?:\^?[23]|[²³])?\s*$/i;
@@ -375,7 +449,7 @@ function normalizeAnswer(raw) {
 // ─── Evaluare ────────────────────────────────────────────────────────────────
 function tryNumber(expr) {
   try {
-    const v = math.evaluate(expr);
+    const v = evalSigur(expr);
     if (typeof v === 'number' && Number.isFinite(v)) return v;
     if (v && typeof v === 'object' && typeof v.valueOf === 'function') {
       const n = Number(v.valueOf());
@@ -413,14 +487,14 @@ function roundedMatch(ea, eb, na, nb) {
 
 // valoarea unei expresii cu ±∞ („+Infinity", „-Infinity") — tryNumber le lasă deoparte
 function tryInfinite(expr) {
-  try { const v = math.evaluate(expr); return typeof v === 'number' && !Number.isNaN(v) && !Number.isFinite(v) ? v : null; }
+  try { const v = evalSigur(expr); return typeof v === 'number' && !Number.isNaN(v) && !Number.isFinite(v) ? v : null; }
   catch { return null; }
 }
 // matricele (tastatura: \begin{pmatrix}…) → tablouri de numere, sau null
 function tryMatrix(expr) {
   if (!/\[/.test(String(expr || ''))) return null;
   try {
-    const v = math.evaluate(expr);
+    const v = evalSigur(expr);
     const arr = v && typeof v.toArray === 'function' ? v.toArray() : Array.isArray(v) ? v : null;
     if (!arr || !arr.length) return null;
     const rows = Array.isArray(arr[0]) ? arr : [arr];
@@ -451,7 +525,7 @@ function exprEquivalent(ea, eb) {
   }
   // ambele cu variabile → evaluare în puncte aleatoare (deterministe)
   try {
-    const pa = math.parse(ea), pb = math.parse(eb);
+    const pa = arboreSigur(ea), pb = arboreSigur(eb);
     const syms = [...new Set([...symbolsOf(pa), ...symbolsOf(pb)])];
     if (!syms.length) return null;
     const ca = pa.compile(), cb = pb.compile();
@@ -566,7 +640,7 @@ function evaluateExpr(expression) {
   let lastErr = null;
   for (const expr of candidates) {
     try {
-      const v = math.evaluate(expr);
+      const v = evalSigur(expr);
       if (v === undefined) continue;
       if (typeof v === 'function') return { error: 'expresia nu are valoare' };
       const str = math.format(v, { precision: 12 });
