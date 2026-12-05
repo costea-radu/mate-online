@@ -50,7 +50,7 @@ function supabaseFals() {
     from(table) {
       const q = { table, op: 'select', filters: [] };
       const b = {
-        select(cols) { if (q.op === 'select') q.cols = cols; return b; },
+        select(cols) { if (q.op === 'select') q.cols = cols; else q.intoarce = true; return b; },
         update(values) { q.op = 'update'; q.values = values; return b; },
         upsert(values, opts) { q.op = 'upsert'; q.values = values; q.opts = opts; return b; },
         eq(c, v) { q.filters.push(['eq', c, v]); return b; },
@@ -61,7 +61,7 @@ function supabaseFals() {
           operatii.push(q);
           return Promise.resolve({ data: table === 'live_sessions' ? sesiuneGrup() : null, error: null });
         },
-        then(ok, ko) { operatii.push(q); return Promise.resolve({ data: null, error: null }).then(ok, ko); },
+        then(ok, ko) { operatii.push(q); return Promise.resolve({ data: q.intoarce ? [{ id: 'profil' }] : null, error: null }).then(ok, ko); },
       };
       return b;
     },

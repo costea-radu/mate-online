@@ -73,6 +73,23 @@ async function marcheazaProcesat(supabase, id) {
   } catch (e) { console.warn('stripe-webhook: evenimentul nu s-a putut marca procesat:', e && e.message); }
 }
 
+// Audit R3.1 (PAY-04): o singură alertă pe eveniment, chiar dacă Stripe îl
+// reîncearcă (cheia rămâne în stripe_events.note). Fără registru → alertă la
+// fiecare încercare, ca înainte.
+async function alertaOdata(supabase, eventId, cheie, trimite) {
+  let nota = '';
+  try {
+    const { data } = await supabase.from('stripe_events').select('note').eq('id', eventId).maybeSingle();
+    nota = String((data && data.note) || '');
+  } catch { nota = ''; }
+  if (nota.split(' ').includes(cheie)) return false;
+  await trimite();
+  try {
+    await supabase.from('stripe_events').update({ note: nota ? `${nota} ${cheie}` : cheie }).eq('id', eventId);
+  } catch { /* registrul e best-effort */ }
+  return true;
+}
+
 // Audit R3.2 (PAY-05, ordinea evenimentelor): Stripe nu garantează ordinea
 // evenimentelor, iar o livrare eșuată se reîncearcă și după ore. Starea
 // abonamentului se citește deci din Stripe la procesare, nu din eveniment: un
@@ -174,8 +191,21 @@ const handler = async function handler(req, res) {
         const customerId = session.customer;
 
         if (!userId) {
-          console.error('checkout.session.completed: supabase_user_id lipsește din metadata');
-          return res.status(400).send('Missing supabase_user_id in metadata');
+          // Audit R3.1: sesiune care nu e a platformei (link de plată, factură din
+          // panoul Stripe) → confirmată (200), ca Stripe să n-o reîncerce 3 zile
+          // degeaba; rămâne în jurnal, iar adminul primește o alertă de informare.
+          console.warn('checkout.session.completed fără supabase_user_id — sesiune din afara platformei:', session.id);
+          const suma = session.amount_total != null ? `${(session.amount_total / 100).toFixed(2)} ${String(session.currency || '').toUpperCase()}` : '—';
+          await alertAdmin({
+            emoji: 'ℹ️',
+            subject: 'Plată Stripe fără cont ExamenMate',
+            lines: [
+              `Sesiunea <code>${mailer.escapeHtml(String(session.id))}</code> (${mailer.escapeHtml(String(session.mode || '?'))}) nu are <code>supabase_user_id</code> în metadate, deci nu a activat nimic pe site.`,
+              `Sumă: <strong>${suma}</strong> · E-mail: ${mailer.escapeHtml(session.customer_details?.email || '?')}`,
+              'Dacă plata e pentru ExamenMate (nu un link de plată separat), activează contul manual sau rambursează plata.',
+            ],
+          });
+          break;
         }
 
         // ── BILET LA MEDITAȚIILE LIVE (mode: 'payment') ──────────────────
@@ -195,7 +225,7 @@ const handler = async function handler(req, res) {
           if (lErr) {
             // BANI ÎNCASAȚI fără bilet → 500, ca Stripe să REÎNCERCE + alertă
             console.error('live: biletul nu s-a putut crea:', lErr);
-            await alertAdmin({
+            await alertaOdata(supabase, stripeEvent.id, 'bilet-necreditat', () => alertAdmin({
               emoji: '🚨',
               subject: 'Bilet la meditația live plătit dar NECREDITAT — verifică urgent',
               lines: [
@@ -203,7 +233,7 @@ const handler = async function handler(req, res) {
                 `Eroare: <code>${mailer.escapeHtml(String(lErr.message || lErr))}</code>`,
                 'Stripe va reîncerca automat webhookul. Dacă eroarea persistă, rulează supabase/meditatii_live.sql.',
               ],
-            });
+            }));
             return res.status(500).send('Live ticket failed');
           }
           await rememberCustomer(supabase, userId, customerId);
@@ -244,7 +274,7 @@ const handler = async function handler(req, res) {
             // BANI ÎNCASAȚI fără creditare → 500, ca Stripe să REÎNCERCE
             // (se vindecă singur după rularea migrării ai_topup.sql) + alertă.
             console.error('topup: creditarea a eșuat:', tErr);
-            await alertAdmin({
+            await alertaOdata(supabase, stripeEvent.id, 'topup-necreditat', () => alertAdmin({
               emoji: '🚨',
               subject: 'Top-up AI plătit dar NECREDITAT — verifică urgent',
               lines: [
@@ -252,7 +282,7 @@ const handler = async function handler(req, res) {
                 `Eroare: <code>${mailer.escapeHtml(String(tErr.message || tErr))}</code>`,
                 'Stripe va reîncerca automat webhookul. Dacă eroarea persistă, rulează supabase/ai_topup.sql.',
               ],
-            });
+            }));
             return res.status(500).send('Topup credit failed');
           }
 
@@ -290,17 +320,36 @@ const handler = async function handler(req, res) {
           stripe_customer_id: customerId,
           ...stareAbonament,
         };
-        let { error } = await supabase
+        let { data: atinse, error } = await supabase
           .from('profiles')
           .update({ ...baseUpdate, subscription_started_at: new Date().toISOString() })
-          .eq('id', userId);
+          .eq('id', userId)
+          .select('id');
         if (error && /subscription_started_at/i.test(String(error.message || ''))) {
-          ({ error } = await supabase.from('profiles').update(baseUpdate).eq('id', userId));
+          ({ data: atinse, error } = await supabase.from('profiles').update(baseUpdate).eq('id', userId).select('id'));
         }
 
         if (error) {
           console.error('Supabase update error (checkout.session.completed):', error);
           return res.status(500).send('Database update failed');
+        }
+
+        // Audit R3.1 (PAY-04): abonament plătit, dar niciun cont actualizat (cont șters
+        // între timp, metadate greșite) → 500, ca Stripe să reîncerce (se rezolvă singur
+        // dacă profilul e refăcut), și o singură alertă pentru admin.
+        if (!atinse || !atinse.length) {
+          console.error('checkout.session.completed: abonament plătit, dar niciun cont actualizat', JSON.stringify({ session: session.id, userId }));
+          const suma = session.amount_total != null ? `${(session.amount_total / 100).toFixed(2)} ${String(session.currency || '').toUpperCase()}` : '—';
+          await alertaOdata(supabase, stripeEvent.id, 'cont-lipsa', () => alertAdmin({
+            emoji: '🚨',
+            subject: 'Abonament plătit dar NEACTIVAT — contul nu există',
+            lines: [
+              `Contul <code>${mailer.escapeHtml(String(userId))}</code> din metadate nu există (șters între timp?), deci abonamentul nu s-a activat pe nimeni.`,
+              `Sesiunea: <code>${mailer.escapeHtml(String(session.id))}</code> · Sumă: <strong>${suma}</strong> · E-mail: ${mailer.escapeHtml(session.customer_details?.email || '?')}`,
+              'Stripe reîncearcă automat până la 3 zile: dacă refaci contul, abonamentul se activează la reîncercare. Altfel, anulează abonamentul și rambursează plata din Stripe.',
+            ],
+          }));
+          return res.status(500).send('Profile not found');
         }
 
         // 🔔 Email către admin: abonament nou

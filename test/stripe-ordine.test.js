@@ -1,6 +1,8 @@
 // Audit R3.2 (PAY-05, ordinea evenimentelor): webhookul citește starea abonamentului
 // din Stripe la procesare, nu din eveniment — un eveniment întârziat sau reîncercat
 // nu mai poate opri un abonament plătit și nici reactiva unul anulat. Fără rețea.
+// R3.1 (PAY-04): plata încasată fără cont actualizat → 500 și o singură alertă;
+// sesiunile din afara platformei → 200 și o alertă de informare.
 const test = require('node:test');
 const assert = require('node:assert');
 const { Readable } = require('node:stream');
@@ -30,6 +32,7 @@ require.cache[stripePath] = {
 
 // ── Supabase simulat: profiles și stripe_events în memorie ──
 let profiles = [];
+let eroareTabela = {};
 const evenimente = new Map();
 const potriveste = (r, filtre) => filtre.every(([op, c, v]) => (op === 'is' ? (r[c] ?? null) === v : r[c] === v));
 function supabaseFals() {
@@ -37,6 +40,7 @@ function supabaseFals() {
     from(table) {
       const q = { op: 'select', filtre: [], intoarce: false };
       const exec = () => {
+        if (eroareTabela[table]) return { data: null, error: { message: eroareTabela[table] } };
         if (table === 'stripe_events') {
           const id = q.op === 'upsert' ? q.values.id : (q.filtre.find((f) => f[1] === 'id') || [])[2];
           if (q.op === 'upsert') { if (!evenimente.has(id)) evenimente.set(id, { ...q.values, processed: false }); return { data: null, error: null }; }
@@ -69,6 +73,23 @@ const supabasePath = require.resolve('@supabase/supabase-js');
 require.cache[supabasePath] = {
   id: supabasePath, filename: supabasePath, loaded: true,
   exports: { createClient: () => supabaseFals() },
+};
+
+// ── Mailer simulat: alertele către admin, numărate ──
+const alerte = [];
+const mailerPath = require.resolve('../api/_lib/mailer');
+require.cache[mailerPath] = {
+  id: mailerPath, filename: mailerPath, loaded: true,
+  exports: {
+    enabled: () => true,
+    sendMail: async (m) => { alerte.push(m); },
+    template: ({ title, bodyHtml }) => `${title}\n${bodyHtml}`,
+    mdToHtml: (s) => String(s),
+    escapeHtml: (s) => String(s),
+    sleep: async () => {},
+    ADMIN_EMAIL: 'admin@test.invalid',
+    FROM_NAME: 'Test',
+  },
 };
 
 const webhook = require('../api/stripe-webhook.js');
@@ -200,4 +221,45 @@ test('stările Stripe → câmpurile profilului; abonamentul facturii în ambele
   assert.strictEqual(abonamentulFacturii({ subscription: { id: 'sub_b' } }), 'sub_b');
   assert.strictEqual(abonamentulFacturii({ parent: { subscription_details: { subscription: 'sub_c' } } }), 'sub_c');
   assert.strictEqual(abonamentulFacturii({ id: 'in_x' }), null);
+});
+
+test('R3.1: abonament plătit pentru un cont care nu mai există → 500 și o singură alertă; contul refăcut se activează la reîncercare', async () => {
+  profiles = [];
+  abonamente = { sub_6: { id: 'sub_6', customer: 'cus_6', status: 'active' } };
+  alerte.length = 0;
+  const s = { ...sesiune(6), metadata: { supabase_user_id: 'u_sters', plan: 'lunar' } };
+  const r1 = await trimite('checkout.session.completed', s, 'evt_cont_lipsa');
+  const r2 = await trimite('checkout.session.completed', s, 'evt_cont_lipsa');
+  assert.deepStrictEqual([r1.statusCode, r2.statusCode], [500, 500]);
+  assert.strictEqual(alerte.length, 1, 'o singură alertă, deși Stripe reîncearcă');
+  assert.match(alerte[0].subject, /NEACTIVAT/);
+  assert.strictEqual(evenimente.get('evt_cont_lipsa').processed, false);
+  profiles = [cont('u_sters', null, null, 'inactive')];
+  const r3 = await trimite('checkout.session.completed', s, 'evt_cont_lipsa');
+  assert.strictEqual(r3.statusCode, 200);
+  assert.deepStrictEqual(stare('u_sters'), { status: 'active', sub: 'sub_6' });
+  assert.strictEqual(evenimente.get('evt_cont_lipsa').processed, true);
+});
+
+test('R3.1: sesiune din afara platformei (fără supabase_user_id) → 200, nimic schimbat, o alertă de informare', async () => {
+  profiles = [cont('u1', 'cus_1', 'sub_1', 'active')];
+  alerte.length = 0;
+  const res = await trimite('checkout.session.completed', { id: 'cs_ext', mode: 'payment', amount_total: 1000, currency: 'ron', metadata: {} }, 'evt_extern');
+  assert.strictEqual(res.statusCode, 200);
+  assert.deepStrictEqual(stare('u1'), { status: 'active', sub: 'sub_1' });
+  assert.strictEqual(alerte.length, 1);
+  assert.match(alerte[0].subject, /fără cont/);
+  assert.strictEqual(evenimente.get('evt_extern').processed, true);
+});
+
+test('R3.1: bilet live plătit dar necreditat → 500 la fiecare încercare, dar o singură alertă', async () => {
+  alerte.length = 0;
+  eroareTabela = { live_tickets: 'insert or update on table "live_tickets" violates foreign key constraint' };
+  const s = { id: 'cs_bilet', customer: 'cus_b', amount_total: 2000, currency: 'ron', metadata: { supabase_user_id: 'u1', live_kind: 'grup', live_session_id: 's1' } };
+  const r1 = await trimite('checkout.session.completed', s, 'evt_bilet');
+  const r2 = await trimite('checkout.session.completed', s, 'evt_bilet');
+  eroareTabela = {};
+  assert.deepStrictEqual([r1.statusCode, r2.statusCode], [500, 500]);
+  assert.strictEqual(alerte.length, 1);
+  assert.match(alerte[0].subject, /NECREDITAT/);
 });
