@@ -73,6 +73,70 @@ async function marcheazaProcesat(supabase, id) {
   } catch (e) { console.warn('stripe-webhook: evenimentul nu s-a putut marca procesat:', e && e.message); }
 }
 
+// Audit R3.2 (PAY-05, ordinea evenimentelor): Stripe nu garantează ordinea
+// evenimentelor, iar o livrare eșuată se reîncearcă și după ore. Starea
+// abonamentului se citește deci din Stripe la procesare, nu din eveniment: un
+// `invoice.payment_failed` întârziat nu mai oprește un abonament plătit între
+// timp, iar un `customer.subscription.updated` vechi nu mai reactivează unul
+// anulat. Plata eșuată oprește în continuare Premium imediat (`past_due` =
+// inactiv): perioada de grație e decizia D4, încă deschisă.
+const STARI_ACTIVE = new Set(['active', 'trialing']);
+const STARI_INCHISE = new Set(['canceled', 'incomplete_expired']);
+const idObiect = (x) => (x && typeof x === 'object' ? x.id : x) || null;
+const eActiv = (sub) => !!sub && STARI_ACTIVE.has(sub.status);
+
+// Abonamentul unei facturi: `invoice.subscription` (API-urile până la 2025-03-31)
+// sau `invoice.parent.subscription_details.subscription` (API-urile noi).
+function abonamentulFacturii(invoice) {
+  if (!invoice) return null;
+  const detalii = invoice.parent && invoice.parent.subscription_details;
+  return idObiect(invoice.subscription) || idObiect(detalii && detalii.subscription) || null;
+}
+
+// Starea curentă a abonamentului, din Stripe. O eroare de rețea se propagă
+// (500 → Stripe reîncearcă, iar la reîncercare starea se citește din nou);
+// un abonament pe care cheia nu-l găsește → `dinEveniment`, ca înainte.
+async function abonamentulCurent(subscriptionId, dinEveniment = null) {
+  try {
+    return await stripe.subscriptions.retrieve(subscriptionId);
+  } catch (e) {
+    if (e && e.code === 'resource_missing' && dinEveniment) {
+      console.warn('stripe-webhook: abonamentul nu există în Stripe; folosesc starea din eveniment:', subscriptionId);
+      return dinEveniment;
+    }
+    throw e;
+  }
+}
+
+// Câmpurile profilului pentru starea abonamentului: activ doar `active`/`trialing`;
+// la abonamentul încheiat (anulat, expirat) contul nu mai e legat de el.
+function campuriAbonament(sub) {
+  return {
+    subscription_status: eActiv(sub) ? 'active' : 'inactive',
+    subscription_id: STARI_INCHISE.has(sub.status) ? null : sub.id,
+  };
+}
+
+// Scrie starea pe contul legat de abonament: întâi după `subscription_id`; altfel
+// după client, doar pe un cont fără alt abonament (date vechi). Un cont trecut
+// între timp pe alt abonament (Checkout creează alt client) nu se atinge.
+// → numărul de conturi actualizate
+async function aplicaStareaAbonamentului(supabase, sub) {
+  const campuri = campuriAbonament(sub);
+  let { data, error } = await supabase.from('profiles')
+    .update(campuri).eq('subscription_id', sub.id).select('id');
+  if (error) throw new Error(error.message);
+  const customerId = idObiect(sub.customer);
+  if ((!data || !data.length) && customerId) {
+    ({ data, error } = await supabase.from('profiles')
+      .update(campuri).eq('stripe_customer_id', customerId).is('subscription_id', null).select('id'));
+    if (error) throw new Error(error.message);
+  }
+  const n = (data || []).length;
+  if (!n) console.warn('stripe-webhook: niciun cont legat de abonament', JSON.stringify({ subscription: sub.id, status: sub.status }));
+  return n;
+}
+
 const handler = async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).send('Method Not Allowed');
@@ -211,10 +275,20 @@ const handler = async function handler(req, res) {
         // la recenzie „după 7 zile de abonament" (api/review-invite.js). Dacă
         // coloana lipsește (SQL nerulat), reluăm fără ea — webhookul NU trebuie
         // să pice (Stripe ar reîncerca la nesfârșit).
+        // Starea abonamentului se citește din Stripe (audit R3.2): dacă evenimentul a
+        // întârziat și abonamentul a fost anulat între timp, contul nu se activează.
+        // Dacă Stripe nu răspunde, contul se activează ca înainte — plata tocmai s-a făcut.
+        let stareAbonament = { subscription_status: 'active', subscription_id: session.subscription };
+        if (session.subscription) {
+          try {
+            stareAbonament = campuriAbonament(await stripe.subscriptions.retrieve(idObiect(session.subscription)));
+          } catch (e) {
+            console.warn('stripe-webhook: starea abonamentului nu s-a putut citi din Stripe; îl activez ca înainte:', e && e.message);
+          }
+        }
         const baseUpdate = {
           stripe_customer_id: customerId,
-          subscription_status: 'active',
-          subscription_id: session.subscription,
+          ...stareAbonament,
         };
         let { error } = await supabase
           .from('profiles')
@@ -239,47 +313,26 @@ const handler = async function handler(req, res) {
             `<strong>${mailer.escapeHtml(prof?.full_name || 'Utilizator')}</strong> (${mailer.escapeHtml(prof?.email || session.customer_details?.email || '?')})`,
             `Sumă: <strong>${amount}</strong>`,
             `Stripe customer: <code>${mailer.escapeHtml(String(customerId || ''))}</code>`,
+            ...(stareAbonament.subscription_status === 'active' ? [] : ['Atenție: abonamentul nu mai era activ în Stripe la procesare (evenimentul a întârziat), așa că contul NU s-a activat.']),
           ],
         });
         break;
       }
 
+      // Audit R3.2: starea abonamentului se citește din Stripe, nu din eveniment
+      // (vezi aplicaStareaAbonamentului) — ordinea evenimentelor nu mai contează.
       case 'customer.subscription.updated': {
-        const subscription = stripeEvent.data.object;
-        const customerId = subscription.customer;
-        const status = ['active', 'trialing'].includes(subscription.status) ? 'active' : 'inactive';
-
-        const { error } = await supabase
-          .from('profiles')
-          .update({ subscription_status: status })
-          .eq('stripe_customer_id', customerId);
-
-        if (error) {
-          console.error('Supabase update error (customer.subscription.updated):', error);
-          return res.status(500).send('Database update failed');
-        }
+        const sub = await abonamentulCurent(stripeEvent.data.object.id, stripeEvent.data.object);
+        await aplicaStareaAbonamentului(supabase, sub);
         break;
       }
 
       case 'customer.subscription.deleted': {
-        const subscription = stripeEvent.data.object;
-        const customerId = subscription.customer;
-
-        const { error } = await supabase
-          .from('profiles')
-          .update({
-            subscription_status: 'inactive',
-            subscription_id: null,
-          })
-          .eq('stripe_customer_id', customerId);
-
-        if (error) {
-          console.error('Supabase update error (customer.subscription.deleted):', error);
-          return res.status(500).send('Database update failed');
-        }
+        const sub = await abonamentulCurent(stripeEvent.data.object.id, stripeEvent.data.object);
+        await aplicaStareaAbonamentului(supabase, sub);
 
         // 🔔 Email către admin: abonament anulat
-        const prof = await profileByCustomer(supabase, customerId);
+        const prof = await profileByCustomer(supabase, idObiect(sub.customer));
         await alertAdmin({
           emoji: '📉',
           subject: 'Abonament ANULAT pe ExamenMate',
@@ -290,24 +343,26 @@ const handler = async function handler(req, res) {
 
       case 'invoice.payment_failed': {
         const invoice = stripeEvent.data.object;
-        const customerId = invoice.customer;
-
-        const { error } = await supabase
-          .from('profiles')
-          .update({ subscription_status: 'inactive' })
-          .eq('stripe_customer_id', customerId);
-
-        if (error) {
-          console.error('Supabase update error (invoice.payment_failed):', error);
-          return res.status(500).send('Database update failed');
+        const customerId = idObiect(invoice.customer);
+        const subscriptionId = abonamentulFacturii(invoice);
+        if (!subscriptionId) {
+          // factură fără abonament (plată unică): Premium nu se schimbă
+          console.log('invoice.payment_failed fără abonament; Premium rămâne neschimbat:', invoice.id);
+          break;
         }
+        // Dacă Stripe nu găsește abonamentul, ca înainte: plata a eșuat → inactiv.
+        const sub = await abonamentulCurent(subscriptionId, { id: subscriptionId, customer: customerId, status: 'past_due' });
+        await aplicaStareaAbonamentului(supabase, sub);
 
         // 🔔 Email către admin: plată eșuată
         const prof = await profileByCustomer(supabase, customerId);
+        const urmare = eActiv(sub)
+          ? 'abonamentul e totuși activ acum (plata a reușit între timp).'
+          : 'abonamentul a fost dezactivat.';
         await alertAdmin({
           emoji: '⚠️',
           subject: 'Plată EȘUATĂ pe ExamenMate',
-          lines: [`Plata pentru <strong>${mailer.escapeHtml(prof.full_name || 'un utilizator')}</strong> (${mailer.escapeHtml(prof.email || '?')}) a eșuat — abonamentul a fost dezactivat.`],
+          lines: [`Plata pentru <strong>${mailer.escapeHtml(prof.full_name || 'un utilizator')}</strong> (${mailer.escapeHtml(prof.email || '?')}) a eșuat — ${urmare}`],
         });
         break;
       }
@@ -327,6 +382,8 @@ const handler = async function handler(req, res) {
 module.exports = handler;
 module.exports.registruEveniment = registruEveniment;
 module.exports.marcheazaProcesat = marcheazaProcesat;
+module.exports.abonamentulFacturii = abonamentulFacturii;
+module.exports.campuriAbonament = campuriAbonament;
 // IMPORTANT: config-ul trebuie atașat DUPĂ module.exports = handler — în
 // versiunea veche era setat înainte și era suprascris (bodyParser rămânea activ).
 module.exports.config = {
