@@ -263,3 +263,13 @@ test('R3.1: bilet live plătit dar necreditat → 500 la fiecare încercare, dar
   assert.strictEqual(alerte.length, 1);
   assert.match(alerte[0].subject, /NECREDITAT/);
 });
+
+test('R3.3: al doilea abonament plătit pe un cont deja abonat → contul trece pe cel nou și adminul primește o alertă', async () => {
+  profiles = [cont('u4', 'cus_v', 'sub_v', 'active')];
+  abonamente = { sub_v: { id: 'sub_v', customer: 'cus_v', status: 'active' }, sub_n: { id: 'sub_n', customer: 'cus_n', status: 'active' } };
+  alerte.length = 0;
+  const res = await trimite('checkout.session.completed', { ...sesiune('n'), metadata: { supabase_user_id: 'u4', plan: 'lunar' } });
+  assert.strictEqual(res.statusCode, 200);
+  assert.deepStrictEqual(stare('u4'), { status: 'active', sub: 'sub_n' });
+  assert.ok(alerte.some((a) => /DUBLU/.test(a.subject)), 'alerta pentru abonamentul dublu');
+});

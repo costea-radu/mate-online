@@ -44,7 +44,11 @@ async function cere(url, body) {
   const response = await fetch(url, { method: 'POST', headers: await authHeaders(), body: JSON.stringify(body) });
   let data;
   try { data = await response.json(); } catch { throw new Error(`Răspuns invalid de la server (status ${response.status})`); }
-  if (!response.ok || data.error) throw new Error(data.error || `Eroare server: ${response.status}`);
+  if (!response.ok || data.error) {
+    const e = new Error(data.error || `Eroare server: ${response.status}`);
+    e.data = data; // codul și detaliile (ex. ABONAMENT_RESTANT: plataUrl, poateInchide)
+    throw e;
+  }
   return data;
 }
 
@@ -53,6 +57,8 @@ export default function Pricing() {
   const [params] = useSearchParams();
   const [loading, setLoading] = useState(false);
   const [eroare, setEroare] = useState('');
+  // Audit R3.3: abonamentul vechi are o plată restantă → plata ei sau închiderea lui
+  const [restant, setRestant] = useState(null); // { plataUrl, poateInchide, pentruElev }
   const [plan, setPlan] = useState(() => (PLANS.some((p) => p.id === params.get('plan')) ? params.get('plan') : 'anual'));
   const navigate = useNavigate();
   const anulat = params.get('anulat') === '1';
@@ -88,6 +94,7 @@ export default function Pricing() {
 
   async function handleSubscribe() {
     setEroare('');
+    setRestant(null);
     if (!user) {
       // Reținem planul ales: după înregistrare utilizatorul revine exact aici (src/lib/continuare.js)
       tineMintePlanul(planAles.id);
@@ -104,6 +111,25 @@ export default function Pricing() {
     } catch (err) {
       console.error('Checkout error:', err);
       setEroare(err.message || 'Plata nu a putut porni. Mai încearcă.');
+      if (err.data && err.data.code === 'ABONAMENT_RESTANT') {
+        setRestant({ plataUrl: err.data.plataUrl || null, poateInchide: !!err.data.poateInchide, pentruElev: parinte && copil ? copil.id : null });
+      }
+      setLoading(false);
+    }
+  }
+
+  // Închide abonamentul restant (doar cine l-a plătit), apoi pornește plata celui nou.
+  async function inchideRestantul() {
+    if (!restant) return;
+    setEroare('');
+    setLoading(true);
+    try {
+      await cere('/api/create-checkout', { type: 'inchide-restant', ...(restant.pentruElev ? { pentruElev: restant.pentruElev } : {}) });
+      setRestant(null);
+      await handleSubscribe();
+    } catch (err) {
+      console.error('Close overdue error:', err);
+      setEroare(err.message || 'Abonamentul vechi nu s-a putut închide. Mai încearcă.');
       setLoading(false);
     }
   }
@@ -168,6 +194,16 @@ export default function Pricing() {
             <div className="pret-nota" role="status">Plata a fost oprită — nu s-a retras nimic. Poți relua oricând.</div>
           )}
           {eroare && <div className="pret-nota pret-eroare" role="alert">{eroare}</div>}
+          {restant && (restant.plataUrl || restant.poateInchide) && (
+            <div className="pret-nota" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {restant.plataUrl && <a className="btn btn-primary" href={restant.plataUrl}>Plătește restanța</a>}
+              {restant.poateInchide && (
+                <button type="button" className="btn btn-outline" onClick={inchideRestantul} disabled={loading}>
+                  {loading ? 'Se încarcă...' : 'Închide abonamentul vechi și fă unul nou'}
+                </button>
+              )}
+            </div>
+          )}
 
           {isPremium && !parinte ? (
             <div className="pricing-card">

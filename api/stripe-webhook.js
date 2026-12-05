@@ -320,6 +320,14 @@ const handler = async function handler(req, res) {
           stripe_customer_id: customerId,
           ...stareAbonament,
         };
+
+        // Audit R3.3: contul avea deja ALT abonament activ (plată pornită din două file)?
+        // Adminul e anunțat după actualizare — unul dintre ele trebuie anulat și rambursat.
+        const { data: inainte } = await supabase.from('profiles')
+          .select('subscription_id, subscription_status').eq('id', userId).maybeSingle();
+        const subNou = idObiect(session.subscription);
+        const subVechi = inainte && inainte.subscription_status === 'active' && inainte.subscription_id && inainte.subscription_id !== subNou
+          ? inainte.subscription_id : null;
         let { data: atinse, error } = await supabase
           .from('profiles')
           .update({ ...baseUpdate, subscription_started_at: new Date().toISOString() })
@@ -350,6 +358,21 @@ const handler = async function handler(req, res) {
             ],
           }));
           return res.status(500).send('Profile not found');
+        }
+
+        if (subVechi) {
+          let vechiActiv = false;
+          try { vechiActiv = eActiv(await stripe.subscriptions.retrieve(subVechi)); } catch { vechiActiv = false; }
+          if (vechiActiv) {
+            await alertaOdata(supabase, stripeEvent.id, 'abonament-dublu', () => alertAdmin({
+              emoji: '🚨',
+              subject: 'Abonament DUBLU pe același cont — verifică',
+              lines: [
+                `Contul <code>${mailer.escapeHtml(String(userId))}</code> avea deja abonamentul activ <code>${mailer.escapeHtml(subVechi)}</code>, iar acum a plătit încă unul: <code>${mailer.escapeHtml(String(subNou))}</code>.`,
+                'Contul e legat acum de abonamentul nou. Anulează-l pe cel vechi din Stripe și rambursează plata în plus, dacă e cazul.',
+              ],
+            }));
+          }
         }
 
         // 🔔 Email către admin: abonament nou

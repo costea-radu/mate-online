@@ -7,6 +7,7 @@
 //   Plățile unice (topup, live) primesc FACTURĂ în Stripe imediat după plată,
 //   ca abonamentul — vezi oneTimePayment().
 const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
+const crypto = require('crypto');
 const { admin, handledMethod, authUser } = require('./_lib/http');
 const ai = require('./_lib/ai'); // pachetele top-up (topupPacks, TOPUP_DAYS)
 const AC = require('./_lib/abonamentCopil'); // părintele plătește abonamentul copilului
@@ -112,7 +113,7 @@ async function topupCheckout(req, res, supabase, userId, profile) {
   const base = siteUrl();
   const name = `${pack.nume} — +${ai.fmtCredits(pack.creditLei)} credite AI`;
   const description = `Credite AI suplimentare pentru Profesorul Virtual, valabile ${ai.TOPUP_DAYS} de zile. Se adaugă peste creditele incluse în abonament și deblochează toate cotele.`;
-  const session = await stripe.checkout.sessions.create({
+  const session = await creeazaSesiunea(userId, {
     // Webhookul creditează EXACT din metadata (nu din env-ul de la momentul
     // webhookului) — pachetele pot fi reconfigurate fără să strice plățile în zbor.
     ...(await oneTimePayment(profile, {
@@ -192,7 +193,7 @@ async function liveCheckout(req, res, supabase, userId, profile) {
   // întoarcerea: doar în rubrica de meditații (nu acceptăm URL-uri din afară)
   const back = /^\/meditatii(\/[\w/-]*)?$/.test(String(req.body?.returnTo || '')) ? req.body.returnTo : '/meditatii';
   const base = siteUrl();
-  const session = await stripe.checkout.sessions.create({
+  const session = await creeazaSesiunea(userId, {
     ...(await oneTimePayment(profile, {
       title: name,
       details: description,
@@ -213,6 +214,49 @@ async function liveCheckout(req, res, supabase, userId, profile) {
   return res.status(200).json({ url: session.url });
 }
 
+// ─── Audit R3.3 (PAY-03): un singur abonament plătitor pe cont ───────────────
+// Cheia de idempotență: un dublu clic sau aceeași plată pornită din două file, în
+// aceeași fereastră de 2 minute, primește ACEEAȘI sesiune Stripe, nu două. Cheia
+// conține amprenta parametrilor: altă alegere (plan, copil, pachet) = altă sesiune.
+const FEREASTRA_IDEMPOTENTA_MS = 2 * 60 * 1000;
+function cheieIdempotenta(userId, params, acum = Date.now()) {
+  const amprenta = crypto.createHash('sha256').update(JSON.stringify(params)).digest('hex').slice(0, 32);
+  return `checkout-${userId}-${amprenta}-${Math.floor(acum / FEREASTRA_IDEMPOTENTA_MS)}`;
+}
+function creeazaSesiunea(userId, params) {
+  return stripe.checkout.sessions.create(params, { idempotencyKey: cheieIdempotenta(userId, params) });
+}
+
+// Abonamentul legat de cont (profiles.subscription_id), cu starea din Stripe —
+// profilul poate rămâne în urmă. Încheiat sau inexistent → null.
+const STARI_ACTIVE = ['active', 'trialing'];
+const STARI_RESTANTE = ['past_due', 'unpaid'];
+async function abonamentulLegat(subscriptionId) {
+  if (!subscriptionId) return null;
+  try {
+    const sub = await stripe.subscriptions.retrieve(subscriptionId, { expand: ['latest_invoice'] });
+    return sub && !['canceled', 'incomplete_expired'].includes(sub.status) ? sub : null;
+  } catch (e) {
+    if (e && e.code === 'resource_missing') return null;
+    throw e;
+  }
+}
+// Cine plătește abonamentul: părintele din metadata.platit_de, altfel beneficiarul.
+const platitorul = (sub, beneficiar) => (sub && sub.metadata && sub.metadata.platit_de) || beneficiar;
+
+// Abonament cu plata restantă: cine l-a plătit îl poate achita (pagina facturii,
+// găzduită de Stripe) sau închide; ceilalți află cine îl gestionează.
+function raspunsRestant(sub, { userId, beneficiar, copil }) {
+  const poateInchide = platitorul(sub, beneficiar) === userId;
+  const inv = sub.latest_invoice && typeof sub.latest_invoice === 'object' ? sub.latest_invoice : null;
+  const plataUrl = poateInchide && inv && inv.status === 'open' && inv.hosted_invoice_url ? inv.hosted_invoice_url : null;
+  const cui = copil ? `Abonamentul lui ${AC.numeDin(copil)}` : 'Abonamentul tău';
+  const error = poateInchide
+    ? `${cui} are o plată restantă, așa că nu se poate face încă unul peste el. Plătește restanța și Premium revine imediat, sau închide abonamentul vechi și fă unul nou.`
+    : `${cui} are o plată restantă. Îl poate plăti sau închide doar cine l-a făcut, din contul lui.`;
+  return { error, code: 'ABONAMENT_RESTANT', poateInchide, plataUrl };
+}
+
 module.exports = async function handler(req, res) {
   if (handledMethod(req, res)) return;
   const supabase = admin();
@@ -221,7 +265,7 @@ module.exports = async function handler(req, res) {
 
     // Email + status abonament din profilul REAL (nu din body).
     const { data: profile, error: profileError } = await supabase
-      .from('profiles').select('subscription_status, email, is_admin, stripe_customer_id').eq('id', userId).single();
+      .from('profiles').select('subscription_status, email, is_admin, stripe_customer_id, subscription_id').eq('id', userId).single();
     if (profileError) {
       console.error('Supabase profile error:', profileError);
       return res.status(500).json({ error: 'Eroare la citirea profilului' });
@@ -242,14 +286,34 @@ module.exports = async function handler(req, res) {
     // Copiii părintelui, cu starea abonamentului (pagina /preturi îi arată ca alegere).
     if (req.body?.type === 'copii') return res.status(200).json({ copii: await AC.copiiiParintelui(supabase, userId) });
 
+    // Audit R3.3: închiderea abonamentului restant (doar de cine l-a plătit), ca să se
+    // poată face unul nou. După anulare, Stripe nu mai încasează automat factura restantă.
+    if (req.body?.type === 'inchide-restant') {
+      const pentru = String(req.body?.pentruElev || '').trim();
+      const copilR = pentru ? await AC.copilulParintelui(supabase, userId, pentru) : null;
+      const beneficiarR = copilR ? copilR.id : userId;
+      const sub = await abonamentulLegat(copilR ? copilR.subscription_id : profile?.subscription_id);
+      if (!sub || !STARI_RESTANTE.includes(sub.status)) {
+        return res.status(400).json({ error: 'Nu există un abonament restant de închis.', code: 'FARA_RESTANT' });
+      }
+      if (platitorul(sub, beneficiarR) !== userId) {
+        return res.status(403).json({ error: 'Abonamentul îl poate închide doar cine l-a făcut, din contul lui.', code: 'NU_L_AI_PLATIT_TU' });
+      }
+      await stripe.subscriptions.cancel(sub.id);
+      await supabase.from('profiles').update({ subscription_status: 'inactive', subscription_id: null })
+        .eq('id', beneficiarR).eq('subscription_id', sub.id);
+      return res.status(200).json({ inchis: true });
+    }
+
     // PĂRINTELE PLĂTEȘTE PENTRU COPIL (body.pentruElev): abonamentul se activează pe
     // contul ELEVULUI (webhookul citește metadata.supabase_user_id), factura merge pe
     // e-mailul părintelui. Doar pentru un copil asociat cu el — api/_lib/abonamentCopil.js.
     let beneficiar = userId;
     let platitDe = null;
+    let copil = null;
     const pentruElev = String(req.body?.pentruElev || '').trim();
     if (pentruElev) {
-      const copil = await AC.copilulParintelui(supabase, userId, pentruElev);
+      copil = await AC.copilulParintelui(supabase, userId, pentruElev);
       if (AC.areAbonament(copil)) {
         return res.status(400).json({ error: `${AC.numeDin(copil)} are deja un abonament activ.`, code: 'COPIL_ABONAT' });
       }
@@ -257,6 +321,20 @@ module.exports = async function handler(req, res) {
       platitDe = userId;
     } else if (profile?.subscription_status === 'active') {
       return res.status(400).json({ error: 'Ai deja un abonament activ.' });
+    }
+
+    // Audit R3.3 (PAY-03): profilul poate rămâne în urmă, așa că abonamentul legat se
+    // verifică și în Stripe. Activ → refuz, iar profilul se repară; restant → plata
+    // restanței sau închiderea lui (type: 'inchide-restant'), nu un al doilea abonament.
+    const legat = await abonamentulLegat(copil ? copil.subscription_id : profile?.subscription_id);
+    if (legat && STARI_ACTIVE.includes(legat.status)) {
+      await supabase.from('profiles').update({ subscription_status: 'active' }).eq('id', beneficiar).eq('subscription_id', legat.id);
+      return res.status(400).json(copil
+        ? { error: `${AC.numeDin(copil)} are deja un abonament activ.`, code: 'COPIL_ABONAT' }
+        : { error: 'Ai deja un abonament activ.', code: 'ABONAMENT_ACTIV' });
+    }
+    if (legat && STARI_RESTANTE.includes(legat.status)) {
+      return res.status(409).json(raspunsRestant(legat, { userId, beneficiar, copil }));
     }
     const email = profile?.email || req.body?.email;
 
@@ -281,7 +359,7 @@ module.exports = async function handler(req, res) {
     // plățile unice): webhookul dezactivează contul după client, iar anularea
     // unui abonament vechi, restant, ar opri și abonamentul nou de pe același
     // client. Checkout creează clientul din e-mail, ca înainte.
-    const session = await stripe.checkout.sessions.create({
+    const session = await creeazaSesiunea(userId, {
       mode: 'subscription',
       customer_email: email,
       metadata: { supabase_user_id: beneficiar, plan: plan.id, ...(platitDe ? { platit_de: platitDe } : {}) },
@@ -302,3 +380,5 @@ module.exports = async function handler(req, res) {
     return res.status(err.status || 500).json({ error: err.message });
   }
 };
+
+module.exports.cheieIdempotenta = cheieIdempotenta;
