@@ -25,6 +25,10 @@ const { applyCors, admin, authUser, requireAdmin, isCronRequest } = require('./_
 const mailer = require('./_lib/mailer');
 const inact = require('./_lib/inactivity');
 const stergeCont = require('./_lib/stergeCont');
+// conturile neconfirmate (audit SB-19, decizia D21): se șterg după N zile; 0 = oprit
+const NECONFIRMATE_ZILE = parseInt(process.env.AUTH_NECONFIRMATE_ZILE || '30', 10);
+const NECONFIRMATE_MAX = 100;   // pe rulare
+const ZI_MS = 86400 * 1000;
 
 // Golește câmpurile de ștergere programată pentru o listă de conturi.
 async function clearSchedule(supa, ids) {
@@ -34,6 +38,30 @@ async function clearSchedule(supa, ids) {
       .update({ deletion_warned_at: null, deletion_reminded_at: null, deletion_scheduled_at: null })
       .in('id', ids.slice(i, i + 100));
   }
+}
+
+// Cont doar cu email și parolă: adresa niciodată confirmată, nicio autentificare, mai vechi de `zile`.
+function eNeconfirmatVechi(u, now, zile) {
+  if (!u || u.email_confirmed_at || u.confirmed_at || u.last_sign_in_at) return false;
+  const din = Array.isArray(u.identities) && u.identities.length
+    ? u.identities.map((i) => i && i.provider)
+    : ((u.app_metadata && (u.app_metadata.providers || [u.app_metadata.provider])) || []);
+  const prov = din.filter(Boolean);
+  if (!prov.length || prov.some((x) => x !== 'email')) return false;
+  const creat = Date.parse(u.created_at || '');
+  return Number.isFinite(creat) && now.getTime() - creat > zile * ZI_MS;
+}
+
+async function conturiNeconfirmateVechi(supa, now, zile) {
+  const ids = [];
+  for (let page = 1; page <= 20; page++) {
+    const { data, error } = await supa.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) throw new Error(error.message);
+    const users = (data && data.users) || [];
+    for (const u of users) if (eNeconfirmatVechi(u, now, zile)) ids.push(u.id);
+    if (users.length < 1000) break;
+  }
+  return ids;
 }
 
 async function runCleanup(supa, { dry = false } = {}) {
@@ -144,6 +172,28 @@ async function runCleanup(supa, { dry = false } = {}) {
     }
   }
 
+  // ── 3¼) CONTURILE NECONFIRMATE (audit SB-19, decizia D21) ─────────────────
+  // Doar email și parolă, adresa neconfirmată, nicio autentificare, mai vechi de
+  // NECONFIRMATE_ZILE zile. Nu au date (fără confirmare nu se pot autentifica); elevul se
+  // poate înregistra din nou oricând. Adminii și abonații activi nu se ating (isProtected).
+  if (NECONFIRMATE_ZILE > 0) {
+    try {
+      const ids = await conturiNeconfirmateVechi(supa, now, NECONFIRMATE_ZILE);
+      if (ids.length) {
+        stats.unconfirmed = { found: ids.length, deleted: 0, failed: 0 };
+        const lot = ids.slice(0, NECONFIRMATE_MAX);
+        const { data: profs } = await supa.from('profiles').select('id, is_admin, subscription_status').in('id', lot);
+        const protejate = new Set((profs || []).filter((x) => inact.isProtected(x)).map((x) => x.id));
+        for (const id of lot) {
+          if (protejate.has(id)) { stats.skippedProtected++; continue; }
+          if (dry) { stats.unconfirmed.deleted++; continue; }
+          try { await stergeCont.stergeContComplet(supa, id); stats.unconfirmed.deleted++; }
+          catch (e) { console.error('account-cleanup: contul neconfirmat nu s-a putut șterge:', id, e.message); stats.unconfirmed.failed++; }
+        }
+      }
+    } catch (e) { console.warn('account-cleanup: conturile neconfirmate au sărit peste (neblocant):', e.message); }
+  }
+
   // ── 3½) IGIENĂ DB: ai_usage mai vechi de 90 de zile (best-effort) ──────────
   // Jurnalul de consum AI crește cu fiecare acțiune și NU mai e citit de nimeni
   // după un ciclu de credite (bugetele: ai_spent/ai_spent2 pe ciclul curent, cel
@@ -230,3 +280,4 @@ module.exports = async function handler(req, res) {
     return res.status(err.status || 500).json({ error: err.message || 'Eroare server' });
   }
 };
+Object.assign(module.exports, { eNeconfirmatVechi, conturiNeconfirmateVechi }); // pentru teste (audit SB-19)

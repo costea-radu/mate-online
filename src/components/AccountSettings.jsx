@@ -6,6 +6,7 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import { PAROLA_MIN, MESAJ_PAROLA_SCURTA, parolaPreaScurta, mesajAuth } from '../lib/mesajeAuth';
 import { aiClient } from '../lib/aiClient';
 import { getInstallPrompt, clearInstallPrompt, onInstallChange, isInstalled, isIOS } from '../lib/installPrompt';
 
@@ -60,13 +61,13 @@ export default function AccountSettings() {
   const [pw, setPw] = useState(''); const [pw2, setPw2] = useState(''); const [pwMsg, setPwMsg] = useState(null); const [pwOk, setPwOk] = useState(false);
   async function changePassword() {
     setPwMsg(null);
-    if (pw.length < 6) { setPwOk(false); setPwMsg('Parola trebuie să aibă minim 6 caractere.'); return; }
+    if (parolaPreaScurta(pw)) { setPwOk(false); setPwMsg(MESAJ_PAROLA_SCURTA); return; }
     if (pw !== pw2) { setPwOk(false); setPwMsg('Parolele nu coincid.'); return; }
     try {
       const { error } = await supabase.auth.updateUser({ password: pw });
       if (error) throw error;
       setPw(''); setPw2(''); setPwOk(true); setPwMsg('✅ Parola a fost schimbată.');
-    } catch (e) { setPwOk(false); setPwMsg('Eroare: ' + e.message); }
+    } catch (e) { setPwOk(false); setPwMsg(mesajAuth(e, 'Eroare: ' + (e?.message || 'necunoscută'))); }
   }
 
   // Tip cont
@@ -126,7 +127,7 @@ export default function AccountSettings() {
       <Note ok={eOk}>{eMsg}</Note>
 
       <label style={{ ...label, display: 'block', marginTop: 16 }}>Parolă nouă
-        <input style={inp} type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="minim 6 caractere" />
+        <input style={inp} type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder={`minim ${PAROLA_MIN} caractere`} />
       </label>
       <label style={label}>Confirmă parola
         <input style={inp} type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} />

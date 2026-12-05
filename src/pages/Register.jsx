@@ -3,6 +3,9 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import OAuthButtons, { GoogleButton } from '../components/OAuthButtons';
 import { trackSignUp } from '../lib/analytics';
+import { supabase } from '../lib/supabase';
+import { destinatieDupaLogin } from '../lib/dupaLogin';
+import { PAROLA_MIN, MESAJ_PAROLA_SCURTA, parolaPreaScurta, mesajAuth, confirmaCuCod } from '../lib/mesajeAuth';
 
 // Adresele Gmail sunt deja verificate de Google, deci intrarea prin butonul
 // Google nu are nevoie de link de confirmare. In plus, Supabase leaga automat
@@ -42,7 +45,10 @@ export default function Register() {
   const [resendLoading, setResendLoading] = useState(false);
   const [resendDone, setResendDone] = useState(false);
   const [cooldown, setCooldown] = useState(0);
+  const [cod, setCod] = useState('');
+  const [codLoading, setCodLoading] = useState(false);
   const { signUp, signInWithGoogle, signInWithDiscord, resendConfirmation } = useAuth();
+  const navigate = useNavigate();
 
   // Dacă utilizatorul apasă „Back" din pagina Google/Discord, browserul
   // restaurează pagina din bfcache cu starea veche („Se redirecționează...").
@@ -70,7 +76,9 @@ export default function Register() {
 
   async function handleSubmit(e) {
     e.preventDefault();
-    setError(''); setLoading(true);
+    setError('');
+    if (parolaPreaScurta(password)) { setError(MESAJ_PAROLA_SCURTA); return; }
+    setLoading(true);
     try {
       const data = await signUp(email, password, fullName, accountType);
       if (data?.user && data.user.identities?.length === 0) {
@@ -80,10 +88,22 @@ export default function Register() {
       trackSignUp('email');
       setSuccess(true);
     } catch (err) {
-      setError(err.message?.includes('already registered')
-        ? 'Acest email este deja înregistrat.'
-        : err.message || 'A apărut o eroare. Încearcă din nou.');
+      setError(mesajAuth(err, err?.message || 'A apărut o eroare. Încearcă din nou.'));
     } finally { setLoading(false); }
+  }
+
+  // Confirmarea cu codul din email (audit SB-19, D21): elevul nu mai depinde de
+  // deschiderea linkului pe același dispozitiv pe care s-a înregistrat.
+  async function handleCod(e) {
+    e.preventDefault();
+    setError(''); setCodLoading(true);
+    try {
+      const r = await confirmaCuCod(supabase, email, cod);
+      if (!r.ok) { setError(r.mesaj); return; }
+      navigate(await destinatieDupaLogin(r.user?.id));
+    } catch {
+      setError('Nu am putut verifica codul. Încearcă din nou.');
+    } finally { setCodLoading(false); }
   }
 
   // Retrimite linkul de confirmare — pentru ORICE adresă de email.
@@ -145,6 +165,19 @@ export default function Register() {
             </div>
           )}
 
+          {/* codul din email (audit SB-19): merge și când emailul e deschis pe alt dispozitiv */}
+          <form onSubmit={handleCod} className="form-group" style={{ marginTop: 16, textAlign: 'left' }}>
+            <label htmlFor="cod-confirmare">Ai codul din email? Scrie-l aici:</label>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input id="cod-confirmare" inputMode="numeric" autoComplete="one-time-code" maxLength={8}
+                value={cod} onChange={e => setCod(e.target.value.replace(/\D/g, ''))} placeholder="123456"
+                style={{ flex: 1, letterSpacing: 4, textAlign: 'center' }} />
+              <button type="submit" className="btn btn-primary" disabled={codLoading || cod.length < 6}>
+                {codLoading ? 'Se verifică...' : 'Confirmă'}
+              </button>
+            </div>
+          </form>
+
           {/* Retrimitere — merge pentru ORICE adresă (yahoo, icloud, outlook,
               domeniu propriu). Pentru cine nu are Gmail, ăsta e drumul de
               ieșire din „nu mi-a venit emailul”. */}
@@ -173,6 +206,11 @@ export default function Register() {
             </div>
           )}
 
+          {/* adresa greșită (audit SB-19): înapoi la formular, cu datele deja completate */}
+          <button type="button" className="btn btn-outline" style={{ width: '100%', marginTop: 12 }}
+            onClick={() => { setSuccess(false); setResendDone(false); setError(''); setCooldown(0); setCod(''); }}>
+            Ai greșit adresa? Corecteaz-o
+          </button>
           <Link to="/autentificare" className="btn btn-primary" style={{ marginTop: 12 }}>Mergi la autentificare</Link>
         </div>
       </div>
@@ -253,7 +291,7 @@ export default function Register() {
           <div className="form-group">
             <label htmlFor="password">Parolă</label>
             <div style={{ position:'relative' }}>
-              <input id="password" type={showPassword ? 'text' : 'password'} value={password} onChange={e => setPassword(e.target.value)} placeholder="Minim 6 caractere" required minLength={6} style={{ paddingRight:44 }} />
+              <input id="password" type={showPassword ? 'text' : 'password'} value={password} onChange={e => setPassword(e.target.value)} placeholder={`Minim ${PAROLA_MIN} caractere`} required minLength={PAROLA_MIN} autoComplete="new-password" style={{ paddingRight:44 }} />
               <button type="button" onClick={() => setShowPassword(v => !v)} style={{ position:'absolute', right:12, top:'50%', transform:'translateY(-50%)', background:'none', border:'none', cursor:'pointer', padding:4, color:'var(--text-muted)', display:'flex', alignItems:'center' }} tabIndex={-1}>
                 {showPassword
                   ? <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>

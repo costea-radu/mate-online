@@ -9,6 +9,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
+import { PAROLA_MIN, MESAJ_PAROLA_SCURTA, parolaPreaScurta, mesajAuth } from '../lib/mesajeAuth';
 
 export default function ResetareParola() {
   const [checking, setChecking] = useState(true);   // verificăm linkul/sesiunea
@@ -53,7 +54,7 @@ export default function ResetareParola() {
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
-    if (password.length < 6) { setError('Parola trebuie să aibă cel puțin 6 caractere.'); return; }
+    if (parolaPreaScurta(password)) { setError(MESAJ_PAROLA_SCURTA); return; }
     if (password !== confirm) { setError('Parolele nu coincid.'); return; }
     setSaving(true);
     try {
@@ -62,9 +63,7 @@ export default function ResetareParola() {
       setDone(true);
       setTimeout(() => navigate('/profil'), 1800);
     } catch (err) {
-      setError(/different from the old|same_password/i.test(err?.message || '')
-        ? 'Parola nouă trebuie să fie diferită de cea veche.'
-        : (err?.message || 'Nu am putut salva parola. Încearcă din nou.'));
+      setError(mesajAuth(err, err?.message || 'Nu am putut salva parola. Încearcă din nou.'));
     } finally { setSaving(false); }
   }
 
@@ -105,7 +104,7 @@ export default function ResetareParola() {
                 <label htmlFor="new-password">Parola nouă</label>
                 <div style={{ position:'relative' }}>
                   <input id="new-password" type={showPassword ? 'text' : 'password'} value={password}
-                    onChange={e => setPassword(e.target.value)} placeholder="••••••••" required minLength={6}
+                    onChange={e => setPassword(e.target.value)} placeholder="••••••••" required minLength={PAROLA_MIN}
                     autoComplete="new-password" style={{ paddingRight:44 }} autoFocus />
                   <button type="button" onClick={() => setShowPassword(v => !v)} tabIndex={-1}
                     style={{ position:'absolute', right:12, top:'50%', transform:'translateY(-50%)', background:'none', border:'none', cursor:'pointer', padding:4, color:'var(--text-muted)', display:'flex', alignItems:'center' }}>
@@ -120,7 +119,7 @@ export default function ResetareParola() {
               <div className="form-group">
                 <label htmlFor="confirm-password">Repetă parola nouă</label>
                 <input id="confirm-password" type={showPassword ? 'text' : 'password'} value={confirm}
-                  onChange={e => setConfirm(e.target.value)} placeholder="••••••••" required minLength={6}
+                  onChange={e => setConfirm(e.target.value)} placeholder="••••••••" required minLength={PAROLA_MIN}
                   autoComplete="new-password" />
               </div>
               <button type="submit" className="btn btn-primary" style={{ width:'100%', marginTop:8 }} disabled={saving}>
