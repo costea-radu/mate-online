@@ -110,7 +110,8 @@ function buildCard({ template = 'anunt', title = '', subtitle = '', badge = '' }
 
   return h('div', {
     display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
-    width: 1080, height: 1080, padding: 70, position: 'relative',
+    // border-box: satori ≥ 0.30 adaugă padding-ul la lățime (1080 + 140) — eticheta și subsolul ieșeau din imagine
+    width: 1080, height: 1080, padding: 70, boxSizing: 'border-box', position: 'relative',
     background: `linear-gradient(140deg, ${NAVY_DARK} 0%, ${NAVY} 55%, ${NAVY_LIGHT} 100%)`,
   },
     deco('π', 660, 900, 220, -12), deco('√x', 180, 760, 170, 8),
