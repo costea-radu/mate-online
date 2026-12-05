@@ -150,14 +150,19 @@ export default defineConfig({
     chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {
-        manualChunks: {
-          'react-vendor': ['react', 'react-dom', 'react-router-dom'],
-          'supabase': ['@supabase/supabase-js'],
+        // funcție, nu obiect: vite 8 (Rolldown) nu mai acceptă forma obiect (D7, 5 dec. 2026);
+        // aceleași nume ca înainte — „material-*" rămân în afara precache-ului (globIgnores)
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          const din = (...pachete) => pachete.some((x) => new RegExp(`[\\\\/]node_modules[\\\\/]${x}[\\\\/]`).test(id));
+          if (din('react', 'react-dom', 'scheduler', 'react-router', 'react-router-dom', 'cookie', 'set-cookie-parser')) return 'react-vendor';
+          if (din('@supabase')) return 'supabase';
           // „📤 Încarcă material" (doar profesorii, la încărcare): Word → PDF și poze → PDF.
           // Bucăți cu nume știut, ca să rămână în afara precache-ului PWA (vezi globIgnores)
-          'material-pdflib': ['pdf-lib'],
-          'material-docx': ['docx-preview', 'jszip'],
-          'material-img': ['html-to-image'],
+          if (din('pdf-lib', '@pdf-lib')) return 'material-pdflib';
+          if (din('docx-preview', 'jszip')) return 'material-docx';
+          if (din('html-to-image')) return 'material-img';
+          return undefined;
         },
       },
     },

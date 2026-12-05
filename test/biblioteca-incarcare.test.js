@@ -635,9 +635,10 @@ test('fără tabele noi: încărcarea folosește bucketul personal-pdfs și ai_p
     assert.doesNotMatch(read(f), /create table/i, f);
   }
   const vite = read('vite.config.js');
-  assert.match(vite, /'material-pdflib': \['pdf-lib'\],/);
-  assert.match(vite, /'material-docx': \['docx-preview', 'jszip'\],/);
-  assert.match(vite, /'material-img': \['html-to-image'\],/);
+  // vite 8 (Rolldown): manualChunks e funcție, nu obiect (D7, 5 dec. 2026) — aceleași nume
+  assert.match(vite, /if \(din\('pdf-lib', '@pdf-lib'\)\) return 'material-pdflib';/);
+  assert.match(vite, /if \(din\('docx-preview', 'jszip'\)\) return 'material-docx';/);
+  assert.match(vite, /if \(din\('html-to-image'\)\) return 'material-img';/);
   assert.match(vite, /'assets\/material-\*'\]/);
   const pkg = JSON.parse(read('package.json'));
   assert.ok(pkg.dependencies['docx-preview'] && pkg.dependencies['html-to-image']);
