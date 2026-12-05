@@ -12,7 +12,7 @@
 
 ## Rezumat
 
-128 fișiere: 87 aplicate, 4 aplicate și apoi înlocuite parțial (politici, funcții sau tabele schimbate ulterior), 7 blocate (⛔), 30 de alt tip (reparații, date, diagnostic sau cazuri speciale).
+129 fișiere: 87 aplicate, 4 aplicate și apoi înlocuite parțial (politici, funcții sau tabele schimbate ulterior), 7 blocate (⛔), 31 de alt tip (reparații, date, diagnostic sau cazuri speciale).
 
 Politicile create direct în panou, care nu apar în niciun fișier (constatarea DB-05 din audit): 3 pe Storage și 3 pe `discussion_likes`.
 
@@ -130,6 +130,7 @@ Politicile create direct în panou, care nu apar în niciun fișier (constatarea
 | `progress_schema.sql` | ⛔ NU RULA — blocat (SB-10); politicile de scriere, înlocuite de audit_SB06 | 1 tabele, 3 politici | politici care nu (mai) există: users can insert own progress (progress), users can update own progress (progress), users can view own progress (progress) |
 | `progress_server_only.sql` | neaplicat ca atare; același efect l-a avut audit_SB06 — nu mai e nevoie | — |  |
 | `public_library_pdf.sql` | reparații, date sau diagnostic (rulat o dată; nu creează obiecte) | — |  |
+| `raport_storage.sql` | reparații, date sau diagnostic (rulat o dată; nu creează obiecte) | — |  |
 | `reset_sort_order-descending.sql` | reparații, date sau diagnostic (rulat o dată; nu creează obiecte) | — |  |
 | `reset_sort_order.sql` | reparații, date sau diagnostic (rulat o dată; nu creează obiecte) | — |  |
 | `reviews_schema.sql` | aplicat (toate obiectele există) | 2 tabele, 2 funcții, 5 politici |  |
