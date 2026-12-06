@@ -11,6 +11,8 @@ process.env.STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY || 'sk_test_x';
 
 // ── Stripe simulat: starea CURENTĂ a abonamentelor ──
 let abonamente = {};
+let plati = {}; let facturi = {}; let sesiuniStripe = [];
+const anulateSub = [];
 let stripeCazut = false;
 let eveniment = null;
 const citite = [];
@@ -25,16 +27,21 @@ require.cache[stripePath] = {
         if (abonamente[id]) return { ...abonamente[id] };
         throw Object.assign(new Error(`No such subscription: '${id}'`), { code: 'resource_missing', statusCode: 404 });
       },
+      cancel: async (id) => { anulateSub.push(id); abonamente[id].status = 'canceled'; return { ...abonamente[id] }; },
     },
     webhooks: { constructEvent: () => eveniment },
+    charges: { retrieve: async (id) => ({ ...plati[id] }) },
+    invoices: { retrieve: async (id) => ({ ...facturi[id] }) },
+    checkout: { sessions: { list: async ({ payment_intent }) => ({ data: sesiuniStripe.filter((x) => x.payment_intent === payment_intent) }) } },
   }),
 };
 
 // ── Supabase simulat: profiles și stripe_events în memorie ──
 let profiles = [];
+let alte = {}; // celelalte tabele (ai_topups, live_tickets)
 let eroareTabela = {};
 const evenimente = new Map();
-const potriveste = (r, filtre) => filtre.every(([op, c, v]) => (op === 'is' ? (r[c] ?? null) === v : r[c] === v));
+const potriveste = (r, filtre) => filtre.every(([op, c, v]) => (op === 'is' ? (r[c] ?? null) === v : op === 'gt' ? r[c] > v : r[c] === v));
 function supabaseFals() {
   return {
     from(table) {
@@ -47,7 +54,8 @@ function supabaseFals() {
           if (q.op === 'update') { Object.assign(evenimente.get(id), q.values); return { data: null, error: null }; }
           return { data: evenimente.get(id) || null, error: null };
         }
-        const randuri = profiles.filter((r) => potriveste(r, q.filtre));
+        const sursa = table === 'profiles' ? profiles : (alte[table] || (alte[table] = []));
+        const randuri = sursa.filter((r) => potriveste(r, q.filtre));
         if (q.op === 'update') {
           randuri.forEach((r) => Object.assign(r, q.values));
           return { data: q.intoarce ? randuri.map((r) => ({ id: r.id })) : null, error: null };
@@ -61,6 +69,7 @@ function supabaseFals() {
         upsert(v, o) { q.op = 'upsert'; q.values = v; q.opts = o; return b; },
         eq(c, v) { q.filtre.push(['eq', c, v]); return b; },
         is(c, v) { q.filtre.push(['is', c, v]); return b; },
+        gt(c, v) { q.filtre.push(['gt', c, v]); return b; },
         single: unul,
         maybeSingle: unul,
         then(ok, ko) { return Promise.resolve(exec()).then(ok, ko); },
@@ -123,10 +132,15 @@ test('plată eșuată sosită după ce plata a reușit între timp: Premium răm
   assert.deepStrictEqual(stare('u1'), { status: 'active', sub: 'sub_1' });
 });
 
-test('plată eșuată acum (factura în formatul API nou): Premium se oprește, abonamentul rămâne legat; plata reluată îl reactivează', async () => {
+test('D4 = 2: plata eșuată (past_due) lasă Premium activ cât timp Stripe reîncearcă; „unpaid” îl oprește; plata reluată îl reactivează', async () => {
   profiles = [cont('u1', 'cus_1', 'sub_1', 'active')];
   abonamente = { sub_1: { id: 'sub_1', customer: 'cus_1', status: 'past_due' } };
+  alerte.length = 0;
   await trimite('invoice.payment_failed', { id: 'in_2', customer: 'cus_1', parent: { subscription_details: { subscription: 'sub_1' } } });
+  assert.deepStrictEqual(stare('u1'), { status: 'active', sub: 'sub_1' });
+  assert.match(alerte[0].html, /reîncearcă plata/);
+  abonamente.sub_1.status = 'unpaid';
+  await trimite('customer.subscription.updated', { id: 'sub_1', customer: 'cus_1', status: 'unpaid' });
   assert.deepStrictEqual(stare('u1'), { status: 'inactive', sub: 'sub_1' });
   abonamente.sub_1.status = 'active';
   await trimite('customer.subscription.updated', { id: 'sub_1', customer: 'cus_1', status: 'active' });
@@ -215,7 +229,8 @@ test('stările Stripe → câmpurile profilului; abonamentul facturii în ambele
   const c = (status) => campuriAbonament({ id: 'sub_x', status });
   assert.deepStrictEqual(c('active'), { subscription_status: 'active', subscription_id: 'sub_x' });
   assert.deepStrictEqual(c('trialing'), { subscription_status: 'active', subscription_id: 'sub_x' });
-  for (const s of ['past_due', 'unpaid', 'incomplete', 'paused']) assert.deepStrictEqual(c(s), { subscription_status: 'inactive', subscription_id: 'sub_x' }, s);
+  assert.deepStrictEqual(c('past_due'), { subscription_status: 'active', subscription_id: 'sub_x' }, 'D4 = 2: activ cât timp Stripe reîncearcă');
+  for (const s of ['unpaid', 'incomplete', 'paused']) assert.deepStrictEqual(c(s), { subscription_status: 'inactive', subscription_id: 'sub_x' }, s);
   for (const s of ['canceled', 'incomplete_expired']) assert.deepStrictEqual(c(s), { subscription_status: 'inactive', subscription_id: null }, s);
   assert.strictEqual(abonamentulFacturii({ subscription: 'sub_a' }), 'sub_a');
   assert.strictEqual(abonamentulFacturii({ subscription: { id: 'sub_b' } }), 'sub_b');
@@ -272,4 +287,57 @@ test('R3.3: al doilea abonament plătit pe un cont deja abonat → contul trece 
   assert.strictEqual(res.statusCode, 200);
   assert.deepStrictEqual(stare('u4'), { status: 'active', sub: 'sub_n' });
   assert.ok(alerte.some((a) => /DUBLU/.test(a.subject)), 'alerta pentru abonamentul dublu');
+});
+
+test('D5 = 2: rambursarea integrală a unei plăți de abonament anulează abonamentul și oprește Premium; cea parțială nu retrage nimic', async () => {
+  profiles = [cont('u7', 'cus_7', 'sub_7', 'active')];
+  abonamente = { sub_7: { id: 'sub_7', customer: 'cus_7', status: 'active' } };
+  facturi = { in_7: { id: 'in_7', subscription: 'sub_7' } };
+  plati = { ch_p: { id: 'ch_p', amount: 5000, amount_refunded: 1000, refunded: false, currency: 'ron', invoice: 'in_7', payment_intent: 'pi_7' } };
+  alerte.length = 0; anulateSub.length = 0;
+  await trimite('charge.refunded', { id: 'ch_p' });
+  assert.deepStrictEqual(anulateSub, []);
+  assert.deepStrictEqual(stare('u7'), { status: 'active', sub: 'sub_7' });
+  assert.match(alerte[0].subject, /parțială/);
+  plati.ch_p = { ...plati.ch_p, amount_refunded: 5000, refunded: true };
+  const res = await trimite('charge.refunded', { id: 'ch_p' });
+  assert.strictEqual(res.statusCode, 200);
+  assert.deepStrictEqual(anulateSub, ['sub_7']);
+  assert.deepStrictEqual(stare('u7'), { status: 'inactive', sub: null });
+  assert.match(alerte[1].subject, /integrală/);
+  assert.match(alerte[1].html, /Premium s-a oprit/);
+});
+
+test('D5 = 2: pachet AI rambursat integral → creditele expiră acum; contestația pe un bilet nefolosit îl retrage, cel folosit rămâne', async () => {
+  const viitor = new Date(Date.now() + 20 * 864e5).toISOString();
+  alte = {
+    ai_topups: [{ id: 1, stripe_session_id: 'cs_top', user_id: 'u1', credit_micro: 10e6, expires_at: viitor }],
+    live_tickets: [
+      { id: 't1', stripe_session_id: 'cs_bil', user_id: 'u1', status: 'platit' },
+      { id: 't2', stripe_session_id: 'cs_fol', user_id: 'u1', status: 'folosit' },
+    ],
+  };
+  plati = {
+    ch_top: { id: 'ch_top', amount: 2000, amount_refunded: 2000, refunded: true, currency: 'ron', invoice: null, payment_intent: 'pi_top' },
+    ch_bil: { id: 'ch_bil', amount: 2000, currency: 'ron', invoice: null, payment_intent: 'pi_bil' },
+    ch_fol: { id: 'ch_fol', amount: 2000, currency: 'ron', invoice: null, payment_intent: 'pi_fol' },
+  };
+  sesiuniStripe = [
+    { id: 'cs_top', payment_intent: 'pi_top', metadata: { supabase_user_id: 'u1', topup_pack: 'mare', topup_name: 'Pachet AI Mare' } },
+    { id: 'cs_bil', payment_intent: 'pi_bil', metadata: { supabase_user_id: 'u1', live_kind: 'grup' } },
+    { id: 'cs_fol', payment_intent: 'pi_fol', metadata: { supabase_user_id: 'u1', live_kind: 'privat' } },
+  ];
+  alerte.length = 0;
+  await trimite('charge.refunded', { id: 'ch_top' });
+  assert.ok(alte.ai_topups[0].expires_at <= new Date().toISOString(), 'creditele au expirat');
+  assert.match(alerte[0].html, /creditele AI din pachet au fost retrase/);
+  await trimite('charge.dispute.created', { id: 'dp_1', charge: 'ch_bil', reason: 'fraudulent' });
+  assert.strictEqual(alte.live_tickets[0].status, 'rambursat');
+  assert.match(alerte[1].subject, /Contestație/);
+  await trimite('charge.dispute.created', { id: 'dp_2', charge: 'ch_fol', reason: 'product_not_received' });
+  assert.strictEqual(alte.live_tickets[1].status, 'folosit');
+  assert.match(alerte[2].html, /fusese deja folosit/);
+  await trimite('charge.dispute.closed', { id: 'dp_1', charge: 'ch_bil', status: 'won' });
+  assert.match(alerte[3].subject, /câștigată/);
+  alte = {};
 });

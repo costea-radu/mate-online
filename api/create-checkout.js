@@ -229,8 +229,10 @@ function creeazaSesiunea(userId, params) {
 
 // Abonamentul legat de cont (profiles.subscription_id), cu starea din Stripe —
 // profilul poate rămâne în urmă. Încheiat sau inexistent → null.
-const STARI_ACTIVE = ['active', 'trialing'];
-const STARI_RESTANTE = ['past_due', 'unpaid'];
+// D4 = 2 (6 dec.): `past_due` = Premium încă activ (Stripe reîncearcă plata), deci contează
+// ca abonament activ; restant = `unpaid` (Stripe a renunțat la reîncercări).
+const STARI_ACTIVE = ['active', 'trialing', 'past_due'];
+const STARI_RESTANTE = ['unpaid'];
 async function abonamentulLegat(subscriptionId) {
   if (!subscriptionId) return null;
   try {

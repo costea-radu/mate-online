@@ -132,7 +132,7 @@ test('profil rămas în urmă: abonamentul legat e activ în Stripe → refuz, p
 
 test('abonament restant → 409 cu plata restanței și închiderea; după închidere pornește abonamentul nou', async () => {
   tabele = { profiles: [profil('u3', { subscription_id: 'sub_r' })], mentor_students: [] };
-  abonamente = { sub_r: abonament('sub_r', 'past_due') };
+  abonamente = { sub_r: abonament('sub_r', 'unpaid') };
   sesiuni.length = 0; anulate.length = 0;
   const r1 = await cere('u3', { plan: 'lunar' });
   assert.strictEqual(r1.statusCode, 409);
@@ -151,7 +151,7 @@ test('abonament restant → 409 cu plata restanței și închiderea; după înch
 
 test('abonament restant plătit de părinte: elevul nu-l poate închide și nu primește linkul de plată', async () => {
   tabele = { profiles: [profil('u4', { subscription_id: 'sub_p' })], mentor_students: [] };
-  abonamente = { sub_p: abonament('sub_p', 'past_due', { metadata: { supabase_user_id: 'u4', platit_de: 'p1' } }) };
+  abonamente = { sub_p: abonament('sub_p', 'unpaid', { metadata: { supabase_user_id: 'u4', platit_de: 'p1' } }) };
   anulate.length = 0;
   const r1 = await cere('u4', { plan: 'lunar' });
   assert.strictEqual(r1.statusCode, 409);
@@ -167,7 +167,7 @@ test('părintele închide abonamentul restant plătit de el pentru copil, apoi �
     profiles: [profil('p1'), profil(COPIL, { subscription_id: 'sub_c' })],
     mentor_students: [{ mentor_id: 'p1', student_id: COPIL, mentor_role: 'parinte' }],
   };
-  abonamente = { sub_c: abonament('sub_c', 'past_due', { metadata: { supabase_user_id: COPIL, platit_de: 'p1' } }) };
+  abonamente = { sub_c: abonament('sub_c', 'unpaid', { metadata: { supabase_user_id: COPIL, platit_de: 'p1' } }) };
   sesiuni.length = 0; anulate.length = 0;
   const r1 = await cere('p1', { plan: 'anual', pentruElev: COPIL });
   assert.strictEqual(r1.statusCode, 409);
@@ -196,4 +196,15 @@ test('pagina de prețuri tratează restanța: linkul de plată și închiderea a
   assert.match(s, /err\.data\.code === 'ABONAMENT_RESTANT'/);
   assert.match(s, /type: 'inchide-restant'/);
   assert.match(s, /href=\{restant\.plataUrl\}/);
+});
+
+test('D4 = 2: abonamentul legat în past_due contează ca activ (Stripe reîncearcă) → refuz, profilul se repară', async () => {
+  tabele = { profiles: [profil('u6', { subscription_id: 'sub_g' })], mentor_students: [] };
+  abonamente = { sub_g: abonament('sub_g', 'past_due') };
+  sesiuni.length = 0;
+  const r = await cere('u6', { plan: 'lunar' });
+  assert.strictEqual(r.statusCode, 400);
+  assert.strictEqual(r.body.code, 'ABONAMENT_ACTIV');
+  assert.strictEqual(tabele.profiles[0].subscription_status, 'active');
+  assert.strictEqual(sesiuni.length, 0);
 });

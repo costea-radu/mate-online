@@ -95,9 +95,10 @@ async function alertaOdata(supabase, eventId, cheie, trimite) {
 // abonamentului se citește deci din Stripe la procesare, nu din eveniment: un
 // `invoice.payment_failed` întârziat nu mai oprește un abonament plătit între
 // timp, iar un `customer.subscription.updated` vechi nu mai reactivează unul
-// anulat. Plata eșuată oprește în continuare Premium imediat (`past_due` =
-// inactiv): perioada de grație e decizia D4, încă deschisă.
-const STARI_ACTIVE = new Set(['active', 'trialing']);
+// anulat. Plata eșuată nu mai oprește Premium imediat (decizia D4 = 2, 6 dec.):
+// cât timp Stripe reîncearcă plata (`past_due`), contul rămâne activ; se oprește
+// când Stripe renunță (`unpaid`) sau anulează abonamentul.
+const STARI_ACTIVE = new Set(['active', 'trialing', 'past_due']); // past_due: D4 = 2
 const STARI_INCHISE = new Set(['canceled', 'incomplete_expired']);
 const idObiect = (x) => (x && typeof x === 'object' ? x.id : x) || null;
 const eActiv = (sub) => !!sub && STARI_ACTIVE.has(sub.status);
@@ -125,7 +126,8 @@ async function abonamentulCurent(subscriptionId, dinEveniment = null) {
   }
 }
 
-// Câmpurile profilului pentru starea abonamentului: activ doar `active`/`trialing`;
+// Câmpurile profilului pentru starea abonamentului: activ la `active`, `trialing` și
+// `past_due` (D4 = 2);
 // la abonamentul încheiat (anulat, expirat) contul nu mai e legat de el.
 function campuriAbonament(sub) {
   return {
@@ -152,6 +154,72 @@ async function aplicaStareaAbonamentului(supabase, sub) {
   const n = (data || []).length;
   if (!n) console.warn('stripe-webhook: niciun cont legat de abonament', JSON.stringify({ subscription: sub.id, status: sub.status }));
   return n;
+}
+
+// Audit R3.6 (decizia D5 = 2, 6 dec.): la o rambursare integrală sau la o contestație
+// (chargeback), ce s-a cumpărat cu plata respectivă se retrage automat: abonamentul se
+// anulează (Premium se oprește), creditele AI din pachet expiră acum, biletul live
+// nefolosit devine „rambursat”. O rambursare PARȚIALĂ nu retrage nimic (doar alertă):
+// e drumul pentru un gest de bunăvoință fără oprirea abonamentului.
+const sumaPlatii = (ch) => (ch && ch.amount != null ? `${(ch.amount / 100).toFixed(2)} ${String(ch.currency || '').toUpperCase()}` : '—');
+const emailPlatii = (ch) => (ch && ((ch.billing_details && ch.billing_details.email) || ch.receipt_email)) || '?';
+
+// Ce s-a cumpărat cu o plată. Plata se citește în versiunea API a bibliotecii (are
+// `invoice` și `payment_intent`): factura duce la abonament, iar o plată unică la
+// sesiunea Checkout, cu metadatele ei (pachet AI sau bilet live).
+async function cumparaturaPlatii(chargeId) {
+  const ch = await stripe.charges.retrieve(chargeId);
+  let subscriptionId = null;
+  if (ch.invoice) subscriptionId = abonamentulFacturii(await stripe.invoices.retrieve(idObiect(ch.invoice)));
+  let sesiune = null;
+  if (!subscriptionId && ch.payment_intent) {
+    const r = await stripe.checkout.sessions.list({ payment_intent: idObiect(ch.payment_intent), limit: 1 });
+    sesiune = (r && r.data && r.data[0]) || null;
+  }
+  return { ch, subscriptionId, sesiune };
+}
+
+// Retrage cumpărătura. Idempotent: abonament deja anulat, credite deja expirate sau
+// bilet deja retras → nimic. → ce s-a retras, pentru alertă
+async function retrageCumparatura(supabase, { subscriptionId, sesiune }) {
+  const facute = [];
+  if (subscriptionId) {
+    let sub = null;
+    try { sub = await stripe.subscriptions.retrieve(subscriptionId); }
+    catch (e) { if (!(e && e.code === 'resource_missing')) throw e; }
+    if (sub && !STARI_INCHISE.has(sub.status)) {
+      sub = await stripe.subscriptions.cancel(subscriptionId);
+      facute.push('abonamentul a fost anulat, deci Premium s-a oprit');
+    }
+    if (sub) await aplicaStareaAbonamentului(supabase, sub);
+    return facute;
+  }
+  const meta = (sesiune && sesiune.metadata) || {};
+  const acum = new Date().toISOString();
+  if (sesiune && meta.topup_pack) {
+    const { data, error } = await supabase.from('ai_topups').update({ expires_at: acum })
+      .eq('stripe_session_id', sesiune.id).gt('expires_at', acum).select('id');
+    if (error) throw new Error(error.message);
+    if (data && data.length) facute.push('creditele AI din pachet au fost retrase');
+  }
+  if (sesiune && meta.live_kind) {
+    const { data, error } = await supabase.from('live_tickets').update({ status: 'rambursat' })
+      .eq('stripe_session_id', sesiune.id).eq('status', 'platit').select('id');
+    if (error) throw new Error(error.message);
+    facute.push(data && data.length ? 'biletul live a fost retras (marcat „rambursat”)' : 'biletul live fusese deja folosit sau retras');
+  }
+  return facute;
+}
+
+function liniiCumparatura(c, facute) {
+  const m = (c.sesiune && c.sesiune.metadata) || {};
+  const ce = c.subscriptionId ? `abonamentul <code>${mailer.escapeHtml(c.subscriptionId)}</code>`
+    : c.sesiune ? `sesiunea <code>${mailer.escapeHtml(c.sesiune.id)}</code> (${mailer.escapeHtml(m.topup_name || m.topup_pack || m.live_kind || '?')})`
+      : 'o plată fără legătură cu site-ul';
+  return [
+    `Plata: <strong>${sumaPlatii(c.ch)}</strong> · E-mail: ${mailer.escapeHtml(emailPlatii(c.ch))} · ${ce}.`,
+    facute.length ? `Retras automat: ${facute.map((x) => mailer.escapeHtml(x)).join('; ')}.` : 'Nu s-a retras nimic.',
+  ];
 }
 
 const handler = async function handler(req, res) {
@@ -422,20 +490,71 @@ const handler = async function handler(req, res) {
           console.log('invoice.payment_failed fără abonament; Premium rămâne neschimbat:', invoice.id);
           break;
         }
-        // Dacă Stripe nu găsește abonamentul, ca înainte: plata a eșuat → inactiv.
-        const sub = await abonamentulCurent(subscriptionId, { id: subscriptionId, customer: customerId, status: 'past_due' });
-        await aplicaStareaAbonamentului(supabase, sub);
+        // Dacă Stripe nu găsește abonamentul, contul rămâne cum e (doar alertă).
+        let sub = null;
+        try { sub = await abonamentulCurent(subscriptionId); }
+        catch (e) { if (!(e && e.code === 'resource_missing')) throw e; }
+        if (sub) await aplicaStareaAbonamentului(supabase, sub);
+        else console.warn('invoice.payment_failed: abonamentul nu există în Stripe; Premium rămâne neschimbat:', subscriptionId);
 
         // 🔔 Email către admin: plată eșuată
         const prof = await profileByCustomer(supabase, customerId);
-        const urmare = eActiv(sub)
-          ? 'abonamentul e totuși activ acum (plata a reușit între timp).'
-          : 'abonamentul a fost dezactivat.';
+        const urmare = !sub ? 'abonamentul nu a fost găsit în Stripe, deci contul a rămas neschimbat.'
+          : sub.status === 'past_due' ? 'Premium rămâne activ cât timp Stripe reîncearcă plata (decizia D4); se oprește dacă Stripe renunță.'
+            : eActiv(sub) ? 'abonamentul e totuși activ acum (plata a reușit între timp).'
+              : 'abonamentul a fost dezactivat.';
         await alertAdmin({
           emoji: '⚠️',
           subject: 'Plată EȘUATĂ pe ExamenMate',
           lines: [`Plata pentru <strong>${mailer.escapeHtml(prof.full_name || 'un utilizator')}</strong> (${mailer.escapeHtml(prof.email || '?')}) a eșuat — ${urmare}`],
         });
+        break;
+      }
+
+      // Audit R3.6 (D5 = 2): rambursări și contestații
+      case 'charge.refunded': {
+        const c = await cumparaturaPlatii(stripeEvent.data.object.id);
+        const integrala = c.ch.refunded === true || (c.ch.amount_refunded || 0) >= (c.ch.amount || 0);
+        const facute = integrala ? await retrageCumparatura(supabase, c) : [];
+        await alertaOdata(supabase, stripeEvent.id, 'rambursare', () => alertAdmin({
+          emoji: '↩️',
+          subject: integrala ? 'Rambursare integrală pe ExamenMate' : 'Rambursare parțială pe ExamenMate',
+          lines: [
+            ...liniiCumparatura(c, facute),
+            ...(integrala ? [] : ['Rambursarea e parțială, deci cumpărătura rămâne (decizia D5).']),
+          ],
+        }));
+        break;
+      }
+
+      case 'charge.dispute.created': {
+        const dispute = stripeEvent.data.object;
+        const c = await cumparaturaPlatii(idObiect(dispute.charge));
+        const facute = await retrageCumparatura(supabase, c);
+        await alertaOdata(supabase, stripeEvent.id, 'contestatie', () => alertAdmin({
+          emoji: '🚨',
+          subject: 'Contestație de plată (chargeback) pe ExamenMate — răspunde din Stripe',
+          lines: [
+            ...liniiCumparatura(c, facute),
+            `Motiv: <code>${mailer.escapeHtml(String(dispute.reason || '?'))}</code>. Răspunde contestației din panoul Stripe până la termen, cu dovezi.`,
+          ],
+        }));
+        break;
+      }
+
+      case 'charge.dispute.closed': {
+        const dispute = stripeEvent.data.object;
+        const castigata = dispute.status === 'won';
+        await alertaOdata(supabase, stripeEvent.id, 'contestatie-inchisa', () => alertAdmin({
+          emoji: castigata ? '✅' : '📉',
+          subject: `Contestația de plată s-a încheiat${castigata ? ': câștigată' : ''}`,
+          lines: [
+            `Plata <code>${mailer.escapeHtml(String(idObiect(dispute.charge) || '?'))}</code>, rezultat: <code>${mailer.escapeHtml(String(dispute.status || '?'))}</code>.`,
+            castigata
+              ? 'Banii rămân la tine. Ce s-a retras la deschiderea contestației nu se reface automat — dacă vrei, reactivează manual.'
+              : 'Verifică rezultatul în Stripe; cumpărătura rămâne retrasă.',
+          ],
+        }));
         break;
       }
 
