@@ -151,3 +151,30 @@ test('numele din email este escapat (fără HTML injectat)', () => {
   const { html } = inact.buildWarningEmail(evil, inact.deletionDate(NOW));
   assert.ok(!html.includes('<script>'), 'HTML-ul din nume este escapat');
 });
+
+test('R3.4: părintele care plătește abonamentul activ al unui copil e protejat de curățarea la inactivitate', async () => {
+  const vechi = new Date(Date.now() - 400 * 864e5).toISOString();
+  const p = { id: 'p1', email: 'p@test.ro', is_admin: false, subscription_status: 'inactive', last_active_at: vechi };
+  assert.strictEqual(inact.eligibleForWarning(p), true, 'fără copil abonat: eligibil');
+  p.platesteCopil = true;
+  assert.strictEqual(inact.isProtected(p), true);
+  assert.strictEqual(inact.eligibleForWarning(p), false);
+  const { parintiCarePlatesc } = require('../api/account-cleanup.js');
+  const supa = {
+    from: (t) => {
+      const q = { in: [] };
+      const o = {
+        select: () => o, eq: () => o, limit: () => o,
+        in: (c, v) => { q.in = v; return o; },
+        then: (ok, ko) => Promise.resolve({
+          data: t === 'profiles' ? [{ id: 'c1' }, { id: 'c2' }] : (q.in.length ? [{ mentor_id: 'p1' }, { mentor_id: 'p1' }, { mentor_id: 'p2' }] : []),
+          error: null,
+        }).then(ok, ko),
+      };
+      return o;
+    },
+  };
+  assert.deepStrictEqual([...(await parintiCarePlatesc(supa))].sort(), ['p1', 'p2']);
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'api/account-cleanup.js'), 'utf8');
+  assert.strictEqual((src.match(/marcheaza\((sched|cand)\)/g) || []).length, 4, 'toate cele patru faze marchează părinții');
+});

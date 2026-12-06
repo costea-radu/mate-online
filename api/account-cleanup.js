@@ -64,6 +64,23 @@ async function conturiNeconfirmateVechi(supa, now, zile) {
   return ids;
 }
 
+// Audit R3.4: părinții care plătesc abonamentul activ al unui copil nu sunt „inactivi”:
+// nu sunt avertizați și nu sunt șterși (ștergerea i-ar opri copilului abonamentul).
+// Protejează orice părinte asociat cu un copil abonat — mai bine un cont păstrat în plus.
+async function parintiCarePlatesc(supa) {
+  const { data: abonati, error: e1 } = await supa.from('profiles').select('id').eq('subscription_status', 'active').limit(10000);
+  if (e1) throw new Error('Nu am putut citi abonații: ' + e1.message);
+  const ids = (abonati || []).map((r) => r.id).filter(Boolean);
+  const parinti = new Set();
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data: leg, error: e2 } = await supa.from('mentor_students')
+      .select('mentor_id').eq('mentor_role', 'parinte').in('student_id', ids.slice(i, i + 200));
+    if (e2) throw new Error('Nu am putut citi asocierile părinte–copil: ' + e2.message);
+    for (const l of leg || []) if (l.mentor_id) parinti.add(l.mentor_id);
+  }
+  return parinti;
+}
+
 async function runCleanup(supa, { dry = false } = {}) {
   const now = new Date();
   const stats = {
@@ -73,6 +90,10 @@ async function runCleanup(supa, { dry = false } = {}) {
     usagePruned: 0, viewsPruned: 0,
   };
 
+  // Audit R3.4: părinții care plătesc pentru un copil abonat sunt protejați (isProtected)
+  const parinti = await parintiCarePlatesc(supa);
+  const marcheaza = (lista) => { for (const p of lista || []) p.platesteCopil = parinti.has(p.id); return lista || []; };
+
   // ── 0) REACTIVARE ──────────────────────────────────────────────────────────
   {
     const { data: sched, error } = await supa.from('profiles')
@@ -80,7 +101,7 @@ async function runCleanup(supa, { dry = false } = {}) {
       .not('deletion_scheduled_at', 'is', null)
       .limit(2000);
     if (error) throw new Error('Nu am putut citi conturile programate: ' + error.message);
-    const toClear = (sched || []).filter((p) => inact.shouldReactivate(p) || inact.isProtected(p));
+    const toClear = marcheaza(sched).filter((p) => inact.shouldReactivate(p) || inact.isProtected(p));
     if (!dry) await clearSchedule(supa, toClear.map((p) => p.id));
     stats.reactivated = toClear.length;
   }
@@ -96,7 +117,7 @@ async function runCleanup(supa, { dry = false } = {}) {
       .order('last_active_at', { ascending: true })
       .limit(inact.WARN_BATCH);
 
-    for (const p of cand || []) {
+    for (const p of marcheaza(cand)) {
       if (!inact.eligibleForWarning(p, now)) { stats.skippedProtected++; continue; }
       const scheduledAt = inact.deletionDate(now);
       if (dry) { stats.warned++; continue; }
@@ -126,7 +147,7 @@ async function runCleanup(supa, { dry = false } = {}) {
       .lte('deletion_scheduled_at', soon.toISOString())
       .limit(inact.REMIND_BATCH);
 
-    for (const p of cand || []) {
+    for (const p of marcheaza(cand)) {
       if (!inact.dueForReminder(p, now)) continue;
       if (dry) { stats.reminded++; continue; }
 
@@ -148,7 +169,7 @@ async function runCleanup(supa, { dry = false } = {}) {
       .lte('deletion_scheduled_at', now.toISOString())
       .limit(inact.DELETE_BATCH);
 
-    for (const p of cand || []) {
+    for (const p of marcheaza(cand)) {
       // dublă verificare pe rândul curent: protejat sau reactivat între timp?
       if (inact.isProtected(p) || inact.shouldReactivate(p)) {
         if (!dry) await clearSchedule(supa, [p.id]);
@@ -280,4 +301,4 @@ module.exports = async function handler(req, res) {
     return res.status(err.status || 500).json({ error: err.message || 'Eroare server' });
   }
 };
-Object.assign(module.exports, { eNeconfirmatVechi, conturiNeconfirmateVechi }); // pentru teste (audit SB-19)
+Object.assign(module.exports, { eNeconfirmatVechi, conturiNeconfirmateVechi, parintiCarePlatesc }); // pentru teste (audit SB-19)

@@ -7,12 +7,27 @@ const { stergeContComplet, NUME_STERS } = require('../api/_lib/stergeCont');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
-function supaFals({ profil = null, fisiere = {}, eroareRemove = null } = {}) {
+function supaFals({ profil = null, fisiere = {}, eroareRemove = null, legaturi = [], copii = [] } = {}) {
   const log = [];
+  const interogare = (t) => {
+    const q = { filtre: [], in: null };
+    const date = () => {
+      if (t === 'mentor_students') return legaturi.filter((l) => q.filtre.every(([c, v]) => l[c] === v));
+      if (t === 'profiles' && q.in) return copii.filter((c) => q.in.includes(c.id));
+      return [];
+    };
+    const o = {
+      eq(c, v) { q.filtre.push([c, v]); return o; },
+      in(c, v) { q.in = v; return o; },
+      maybeSingle: async () => ({ data: t === 'profiles' ? profil : null, error: null }),
+      then(ok, ko) { return Promise.resolve({ data: date(), error: null }).then(ok, ko); },
+    };
+    return o;
+  };
   return {
     log,
     from: (t) => ({
-      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: t === 'profiles' ? profil : null, error: null }) }) }),
+      select: () => interogare(t),
       update: (v) => ({ eq: async (c, val) => { log.push(['update', t, v, c, val]); return { error: null }; } }),
     }),
     storage: {
@@ -24,9 +39,19 @@ function supaFals({ profil = null, fisiere = {}, eroareRemove = null } = {}) {
     auth: { admin: { deleteUser: async (id) => { log.push(['deleteUser', id]); return { error: null }; } } },
   };
 }
-const stripeFals = (status = 'active') => {
+const stripeFals = (status = 'active', { cautate = [], abonamente = {}, eroareUpdate = null } = {}) => {
   const log = [];
-  return { log, subscriptions: { retrieve: async (id) => ({ id, status }), cancel: async (id) => { log.push(id); return {}; } } };
+  const actualizate = [];
+  const cautari = [];
+  return {
+    log, actualizate, cautari,
+    subscriptions: {
+      retrieve: async (id) => abonamente[id] || ({ id, status }),
+      cancel: async (id) => { log.push(id); return {}; },
+      update: async (id, v) => { if (eroareUpdate) throw new Error(eroareUpdate); actualizate.push([id, v]); return {}; },
+      search: async ({ query }) => { cautari.push(query); return { data: cautate }; },
+    },
+  };
 };
 
 test('ordinea: abonamentul, fișierele (și din subdosare), numele, abia apoi contul', async () => {
@@ -72,5 +97,42 @@ test('ambele drumuri de ștergere folosesc aceeași rutină (T-14.3)', () => {
     const s = read(f);
     assert.match(s, /stergeCont\.stergeContComplet\(supa, /, f);
     assert.doesNotMatch(s, /auth\.admin\.deleteUser\(/, `${f}: fără deleteUser direct`);
+  }
+});
+
+test('R3.4: abonamentele plătite pentru copii se opresc la sfârșitul perioadei; cele restante se anulează; ale altora nu se ating', async () => {
+  const P = '22222222-2222-4222-8222-222222222222';
+  const supa = supaFals({
+    profil: { id: P, subscription_id: null },
+    legaturi: [{ mentor_id: P, student_id: 'c1', mentor_role: 'parinte' }, { mentor_id: P, student_id: 'c2', mentor_role: 'parinte' }],
+    copii: [{ id: 'c1', subscription_id: 'sub_c1' }, { id: 'c2', subscription_id: 'sub_c2' }],
+  });
+  const stripe = stripeFals('active', {
+    cautate: [{ id: 'sub_rupt', status: 'active', metadata: { platit_de: P } }], // copil a cărui asociere s-a rupt
+    abonamente: {
+      sub_c1: { id: 'sub_c1', status: 'past_due', metadata: { platit_de: P } },
+      sub_c2: { id: 'sub_c2', status: 'active', metadata: { platit_de: 'alt-parinte' } }, // plătit de altcineva
+    },
+  });
+  const pasi = await stergeContComplet(supa, P, { stripe });
+  assert.deepStrictEqual(stripe.actualizate, [['sub_rupt', { cancel_at_period_end: true }]]);
+  assert.deepStrictEqual(stripe.log, ['sub_c1']);
+  assert.ok(stripe.cautari[0].includes(`metadata['platit_de']:'${P}'`));
+  assert.ok(pasi.includes('1 abonamente ale copiilor oprite la sfârșitul perioadei plătite'));
+  assert.ok(pasi.includes('1 abonamente restante ale copiilor anulate'));
+  assert.deepStrictEqual(supa.log[supa.log.length - 1], ['deleteUser', P]);
+});
+
+test('R3.4: dacă oprirea abonamentului unui copil eșuează, contul nu se șterge', async () => {
+  const P = '33333333-3333-4333-8333-333333333333';
+  const supa = supaFals({ profil: { id: P, subscription_id: null } });
+  const stripe = stripeFals('active', { cautate: [{ id: 'sub_x', status: 'active', metadata: { platit_de: P } }], eroareUpdate: 'Stripe indisponibil' });
+  await assert.rejects(stergeContComplet(supa, P, { stripe }), /Stripe indisponibil/);
+  assert.ok(!supa.log.some((l) => l[0] === 'deleteUser'));
+});
+
+test('R3.4: părintele e anunțat la ștergere (fereastra de confirmare și pagina „Ștergerea contului”)', () => {
+  for (const f of ['src/components/AccountSettings.jsx', 'src/pages/StergereCont.jsx']) {
+    assert.match(read(f), /se oprește la sfârșitul perioadei deja plătite/, f);
   }
 });

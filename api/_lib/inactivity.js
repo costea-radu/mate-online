@@ -52,8 +52,10 @@ function fmtDateRo(d) {
 
 // ── Predicate pure (primesc rândul de profil, întorc true/false) ─────────────
 // Conturi care nu se șterg NICIODATĂ automat.
+// platesteCopil: părintele care plătește abonamentul activ al unui copil (audit R3.4;
+// marcat de api/account-cleanup.js) — ștergerea lui i-ar opri copilului abonamentul.
 function isProtected(p) {
-  return !!p && (p.is_admin === true || p.subscription_status === 'active');
+  return !!p && (p.is_admin === true || p.subscription_status === 'active' || p.platesteCopil === true);
 }
 
 // Eligibil pentru emailul de avertizare (12 luni de inactivitate).

@@ -67,6 +67,11 @@ export default function StergereCont() {
                   didactice a profesorului, la fel ca un catalog.
                 </li>
                 <li>
+                  <strong>Abonamentele.</strong> Abonamentul contului se anulează imediat, fără rambursare automată.
+                  Dacă plătești abonamentul unui copil, acesta se oprește la sfârșitul perioadei deja plătite:
+                  copilul păstrează Premium până atunci, iar cardul tău nu mai este debitat.
+                </li>
+                <li>
                   <strong>Documentele financiare.</strong> Facturile și evidențele plăților se păstrează
                   <strong> 10 ani</strong>, conform Legii contabilității nr. 82/1991. Nu le putem șterge la cerere.
                 </li>
