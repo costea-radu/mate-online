@@ -63,7 +63,8 @@ export default function Pricing() {
   const navigate = useNavigate();
   const anulat = params.get('anulat') === '1';
 
-  // PĂRINTE: copiii asociați, cu starea abonamentului fiecăruia
+  // PĂRINTE: copiii asociați, cu starea abonamentului fiecăruia (plus, de la R3.5, copiii
+  // neasociați pentru care plătește încă un abonament — `gestionabil`, doar pentru portal)
   const [copii, setCopii] = useState(null);          // null = se încarcă
   const [copilAles, setCopilAles] = useState(params.get('copil') || null);
   useEffect(() => {
@@ -74,7 +75,8 @@ export default function Pricing() {
         if (!viu) return;
         const lista = r.copii || [];
         setCopii(lista);
-        setCopilAles((ales) => (lista.some((c) => c.id === ales && !c.premium) ? ales : (lista.find((c) => !c.premium) || {}).id || null));
+        const alegibil = (c) => !c.premium && !c.gestionabil;
+        setCopilAles((ales) => (lista.some((c) => c.id === ales && alegibil(c)) ? ales : (lista.find(alegibil) || {}).id || null));
       })
       .catch(() => { if (viu) setCopii([]); });
     return () => { viu = false; };
@@ -248,9 +250,9 @@ export default function Pricing() {
                   )}
                   {copii && copii.length > 0 && (
                     <div className="pret-copii-lista" role="radiogroup" aria-label="Copilul">
-                      {copii.map((c) => (c.premium ? (
+                      {copii.map((c) => ((c.premium || c.gestionabil) ? (
                         <div key={c.id} className="pret-copil are">
-                          <span><b>{c.nume}</b><small>⭐ are abonament</small></span>
+                          <span><b>{c.nume}</b><small>{c.premium ? '⭐ are abonament' : '⚠️ plată restantă'}{c.asociat === false ? ' · nu mai e asociat cu contul tău' : ''}</small></span>
                           <button type="button" className="btn btn-outline btn-sm" onClick={() => handleManage(c.id)} disabled={loading}>Gestionează</button>
                         </div>
                       ) : (

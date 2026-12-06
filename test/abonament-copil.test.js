@@ -82,14 +82,17 @@ function supabaseFals() {
 // ── Stripe simulat ──
 const sesiuni = [];
 const portaluri = [];
-const abonamente = { sub_maria: { id: 'sub_maria', customer: 'cus_maria', metadata: { supabase_user_id: COPIL2, platit_de: PARINTE } } };
+const abonamente = { sub_maria: { id: 'sub_maria', customer: 'cus_maria', status: 'active', metadata: { supabase_user_id: COPIL2, platit_de: PARINTE } } };
 const stripePath = require.resolve('stripe');
 require.cache[stripePath] = {
   id: stripePath, filename: stripePath, loaded: true,
   exports: () => ({
     checkout: { sessions: { create: async (opts) => { sesiuni.push(opts); return { url: 'https://checkout.stripe.test/s' }; } } },
     billingPortal: { sessions: { create: async (opts) => { portaluri.push(opts); return { url: 'https://portal.stripe.test/p' }; } } },
-    subscriptions: { retrieve: async (id) => { if (!abonamente[id]) throw new Error('No such subscription'); return abonamente[id]; } },
+    subscriptions: {
+      retrieve: async (id) => { if (!abonamente[id]) throw new Error('No such subscription'); return abonamente[id]; },
+      search: async ({ query }) => ({ data: Object.values(abonamente).filter((s) => query === `metadata['platit_de']:'${s.metadata.platit_de}'`) }),
+    },
     customers: { retrieve: async (id) => ({ id }) },
   }),
 };
@@ -320,4 +323,34 @@ test('/preturi: planul și plata primele; părintele alege copilul; elevul trimi
   const prof = read('src/pages/Profile.jsx');
   assert.match(prof, /setCheckoutSuccess\(pentruCopil \? 'copil' : true\);/);
   assert.match(prof, /let stop = pentruCopil;/);
+});
+
+test('R3.5: asocierea s-a rupt, dar părintele plătește încă abonamentul → îl vede în listă și îi deschide portalul; altcineva nu', async () => {
+  reseteaza(); cine = PARINTE; portaluri.length = 0;
+  abonamente.sub_maria.metadata.platit_de = PARINTE;
+  DB.mentor_students = DB.mentor_students.filter((l) => !(l.mentor_id === PARINTE && l.student_id === COPIL2));
+  const lista = await cerere(checkout, { type: 'copii' });
+  assert.strictEqual(lista.status, 200, JSON.stringify(lista.body));
+  const maria = lista.body.copii.find((c) => c.id === COPIL2);
+  assert.ok(maria, 'copilul neasociat cu abonament plătit de părinte apare în listă');
+  assert.deepStrictEqual({ premium: maria.premium, gestionabil: maria.gestionabil, asociat: maria.asociat }, { premium: true, gestionabil: true, asociat: false });
+  assert.ok(lista.body.copii.some((c) => c.id === COPIL && !c.gestionabil), 'copilul asociat rămâne în listă');
+  const r = await cerere(portal, { pentruElev: COPIL2 });
+  assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+  assert.strictEqual(portaluri[0].customer, 'cus_maria');
+  cine = STRAIN; // nu l-a plătit
+  assert.strictEqual((await cerere(portal, { pentruElev: COPIL2 })).status, 403);
+  assert.strictEqual(portaluri.length, 1);
+  cine = PARINTE; abonamente.sub_maria.status = 'canceled'; // abonamentul încheiat nu mai apare
+  try {
+    const dupa = await cerere(checkout, { type: 'copii' });
+    assert.ok(!dupa.body.copii.some((c) => c.id === COPIL2));
+  } finally { abonamente.sub_maria.status = 'active'; }
+});
+
+test('R3.5: pe /preturi, copilul neasociat cu abonament plătit are doar „Gestionează” și nu poate fi ales pentru o plată nouă', () => {
+  const s = read('src/pages/Pricing.jsx');
+  assert.match(s, /copii\.map\(\(c\) => \(\(c\.premium \|\| c\.gestionabil\) \?/);
+  assert.match(s, /const alegibil = \(c\) => !c\.premium && !c\.gestionabil;/);
+  assert.match(s, /nu mai e asociat cu contul tău/);
 });

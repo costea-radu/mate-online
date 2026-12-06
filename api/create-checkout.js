@@ -284,7 +284,15 @@ module.exports = async function handler(req, res) {
     if (req.body?.type === 'live') return await liveCheckout(req, res, supabase, userId, profile);
 
     // Copiii părintelui, cu starea abonamentului (pagina /preturi îi arată ca alegere).
-    if (req.body?.type === 'copii') return res.status(200).json({ copii: await AC.copiiiParintelui(supabase, userId) });
+    if (req.body?.type === 'copii') {
+      const copii = await AC.copiiiParintelui(supabase, userId);
+      // Audit R3.5: și copiii neasociați pentru care părintele plătește încă un abonament
+      // (doar ca să-l poată gestiona); dacă Stripe nu răspunde, rămân cei asociați.
+      let neasociati = [];
+      try { neasociati = await AC.copiiNeasociatiPlatiti(supabase, stripe, userId, copii); }
+      catch (e) { console.warn('create-checkout: abonamentele plătite pentru copii neasociați nu s-au putut citi:', e.message); }
+      return res.status(200).json({ copii: [...copii, ...neasociati] });
+    }
 
     // Audit R3.3: închiderea abonamentului restant (doar de cine l-a plătit), ca să se
     // poată face unul nou. După anulare, Stripe nu mai încasează automat factura restantă.
